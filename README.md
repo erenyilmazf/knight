@@ -15,87 +15,103 @@ next model request. Commands, results, images and usage remain inspectable.
 - Exchange messages between agents through the included `tools/wire.py`.
 - Open optional graphical context controls with PyQt6.
 
-## Run
+## Install once
 
-Requires Linux, Python 3.10+ with `venv`/`pip`, Bash, Git and access to the
-OpenAI Responses API. Run these commands from this checkout in Bash.
+You’ll need Linux, Bash, Git, Python 3.10+ with `venv` and `pip`, and access to
+OpenAI’s Responses API. In Bash:
 
 ```bash
 git clone https://github.com/erenyilmazf/knight.git
 cd knight
 python3 -m venv .venv
-. .venv/bin/activate
-pip install -r requirements.txt
+.venv/bin/python -m pip install -r requirements.txt
+```
 
+### Give your sessions their own local Git history
+
+The checkout above holds Knight’s **source code**. This second repository holds
+**your sessions**. When you switch an entry off and back on, the local commits
+record each change. You can look back at which entries were selected at an
+earlier point in a run.
+
+```bash
 export KNIGHT_HOME="${KNIGHT_HOME:-$HOME/.local/share/knight}"
-mkdir -p "$KNIGHT_HOME"
+mkdir -p -m 700 "$KNIGHT_HOME"
 git -C "$KNIGHT_HOME" init
 git -C "$KNIGHT_HOME" config user.name "Knight"
 git -C "$KNIGHT_HOME" config user.email "knight@localhost"
-
-read -rsp 'OpenAI API key: ' OPENAI_API_KEY; echo
-export OPENAI_API_KEY
-python3 -B knight.py --session first
 ```
 
-Type a message and press Enter to save it. F3 requests a text response.
-Tab selects the Calls field; F4 runs that many tool-using responses.
-F2 records voice; F5 shows the last reply; F6 opens context; F7 adds files.
-Ctrl-D closes the console. Reopen with the same `--session` name to continue.
+The name and email label the local commits. No GitHub account or remote is
+needed. Keep this directory outside the public checkout: it contains your
+conversation and Bash history, and deleting an entry leaves its older Git
+checkpoints intact. If you choose a custom `KNIGHT_HOME`, export it each time
+you start a new shell; Knight finds the default location on its own.
 
-Input tokens are counted automatically through the API after saved changes settle.
-Counting runs in the background; unfinished typing is excluded. The display says
-`(saved text)` for the next text-request preview, or `(request)` for the count
-used before generation. No model reply is requested by the background counter.
-Use `python3 -B knight.py --list` to list saved session names.
+## Run Knight
 
-F8 switches between message entry and actual Python. In Python, `app` and
-`session` are the running console objects. For example:
+From the `knight` checkout, start your first session:
+
+```bash
+.venv/bin/python -B knight.py --session first
+```
+
+Knight prompts for your API key without displaying it, or reads `OPENAI_API_KEY`
+if you already exported it. Run the same command another day to resume `first`.
+Use `.venv/bin/python -B knight.py --list` to list your sessions.
+
+- **Enter** saves what you typed. **F3** asks for a text response.
+- **Tab** selects the Calls field; **F4** runs that many tool-using pulses.
+- **F5** shows the last reply, **F6** opens context, **F7** adds files.
+- **F8** switches between message entry and Python. **Ctrl-D** on an empty input closes Knight.
+
+Before the first response, choose a model, reasoning effort and request limits
+supported by your API account. In F8, `app` and `session` are live Python
+objects. `session.config` shows your settings; for example, to change the model:
 
 ```python
 app.settings("model", "YOUR_MODEL_ID")
-session.config
-app.say("A message to save")
 ```
 
-Choose a model, effort and request limits compatible with your account before
-requesting a response. Press F8 again to return to ordinary message entry.
-To change Bash's starting directory from Python:
+Press F8 again to return to message entry. Shell commands run with the Unix
+permissions of whoever launched Knight; model requests use that user’s API account.
 
-```python
-session.state["cwd"] = str(Path.home())
-session.save()
+## Hand compaction in the F6 editor
+
+For the graphical editor, install PyQt6 once in the same environment, then run
+Knight on a graphical Linux desktop and press F6:
+
+```bash
+.venv/bin/python -m pip install PyQt6
 ```
 
-Shell commands run with the permissions of the Unix user launching Knight.
-Model requests use that user’s API account.
+![Knight’s F6 context editor: the command is switched off while its ball and robot coordinates remain in the model input.](docs/hand-compaction.png)
 
-Session files live in `~/.local/share/knight/sessions/`. Set `KNIGHT_HOME` to
-choose another data directory, outside the source checkout. The shared Wire
-journal is `$KNIGHT_HOME/messages.jsonl`. The local Git setup above is required
-for context switching and deletion: each change preserves a
-checkpoint. Session JSON is saved even when Git recording fails.
+In this example session, the agent needs the latest coordinates, but doesn’t
+need to see `cat frame-002.csv` again. Check that row, choose **Command**, then
+**Turn off checked**. The output stays on. **Turn on checked** restores the
+original command in place. Choose **Whole entry** to switch both together.
 
-No Git remote is needed. Automatic pushes default to off;
-`app.record_git("manual", push=True)` pushes if an upstream is configured. Keep the data repository
-separate from any public source repository. Deleting context does not erase its
-older Git checkpoints.
+- The left size bar is the command; the right is its output. Filled means on,
+  outlined means off. You can still read and edit the saved text.
+- **Add text…** saves a message. **Mark \*** bookmarks an entry so you can find
+  it later with **Marked \***. Bookmarking and switching are independent.
+- In a terminal without PyQt6 or a graphical display, F6 shows a text table.
+  In F8, `app.show_context(json_output=True)` prints the rows as JSON.
 
-For the graphical context view, install `PyQt6` in the same Python environment.
-**Add text…** opens a multiline box for pasting or typing a message.
-**Add** saves it into context; F3 or F4 requests the next response.
-Check entries, choose **Whole entry**, **Command** or **Output**, then click
-**Turn off checked** or **Turn on checked**. Command and Output switch only
-the selected field’s text in model input; the saved text remains readable and
-editable. The two field switches are independent. **Mark \*** and **Unmark** add or remove a bookmark, without
-changing inclusion. Choose **Marked \*** to find those entries. Old named
-bookmarks become independent marks on reopening, preserving their ON/OFF state.
-Without PyQt6 or a display, F6 shows a text table;
-`app.show_context(json_output=True)` returns its rows as JSON.
-Tool rows show saved command bytes on the left and output text bytes on the right. Filled means included; an outline means switched off. The reader keeps the saved text visible. Editing text does not change its switch.
-For F2 microphone transcription, install `openai` in the same environment
-and PipeWire’s `pw-record` command. The helper uses the transcription model
-configured in `tools/voice.py`.
+## Other controls
+
+- **Input tokens:** Knight counts saved changes through the API in the
+  background. `(saved text)` is the next text-request preview; `(request)` is
+  the count before generation. Unfinished typing is excluded.
+- **Session files:** `session.json` and `context_edges.tsv` live under
+  `$KNIGHT_HOME/sessions/<name>/`. The shared Wire journal is
+  `$KNIGHT_HOME/messages.jsonl`. Automatic Git pushes default to off;
+  `app.record_git("manual", push=True)` pushes if you configure an upstream.
+- **Voice (F2):** install `openai` in `.venv` and PipeWire’s `pw-record` on
+  Linux. The transcription model is set in `tools/voice.py`.
+- **Bash working directory:** in F8, set `session.state["cwd"] = str(Path.home())`
+  and call `session.save()`.
 
 ## Wire
 
