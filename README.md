@@ -1,19 +1,50 @@
-# Knight
+# InventionLab · Knight
 
-InventionLab’s Python terminal interface for persistent AI agents on Linux.
+An agent on a Raspberry Pi learned enough Bash to ask what its job was with `printf`.
+On the lab laptop, another found the robot soccer code and wrote a way to predict where the ball would cross a line.
 
-Agents execute Bash, work with ordinary files and processes, and keep a saved
-conversation. The operator chooses which parts of that conversation enter the
-next model request. Commands, results, images and usage remain inspectable.
+[Read the short runs](docs/short-runs.md) · [Install Knight](#install-once) · [See the context editor](#hand-compaction-in-the-f6-editor)
 
-## What you can do
+## `knight.py` · the long-lived agent
 
-- Resume a named session across restarts.
-- Send a chat reply request, or allocate a batch of tool-using pulses.
-- Switch conversation groups in and out of the active context.
-- Return a screenshot path from Bash to give the model the image.
-- Exchange messages between agents through the included `tools/wire.py`.
-- Open optional graphical context controls with PyQt6.
+Finance, after 1,657 calls. Start at the top left: the first `|` is the very first entry, still selected. Look at the solid stretch at the bottom. Those are the most recent entries.
+
+```text
+     1..64      |--|||||||------------------------||-||-||------||-----|-||--||-
+    65..128     -|||-----------------||---------------------------------------|-
+   129..192     ||-----------||||||----------------|||---|--|||||||||||--|------
+                …
+  2283..2346    |-||||||||||||||||||||||||-|||||--||-||-|--|----||||||-||||||-|-
+  2347..2411    -|--||-|--||-|-|-||--||||||-|-|-||||||||||||||||||||||||||||||||
+  2412..2475    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+  2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+```
+
+`|` selected · `-` switched off · `.` deletion marker · [See the whole shape](docs/finance-shape.txt)
+
+845 of 2,457 retained entries were on for this snapshot. Eren chooses what the next call sees by hand. He can bring an old entry back in its original place, or keep a Bash result and switch off just the command. Knight can show the agent this shape, too. Its name and history carry on when the model changes.
+
+## `agent.py` · the agent without an assigned job
+
+In the early Pi run, the agent got the syntax right and still asked what to do. Eren tried a status display, then changed the task itself: `task:OBSERVE|ACT`. Looking around the machine counts as the job. The agent chooses where to look.
+
+This is the current ten-call wrapper’s HUD, shown on the first call with an example ID and home directory:
+
+```text
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash
+agent_id:a1b2c3d4
+action_number:1/10
+actions_remaining_after_this:9
+cwd:/home/demo
+========================================
+```
+
+Sometimes a run finds a job in a text file. The soccer run found the list empty. Two days after it wrote the estimator, a different agent found that moving the timestamps could turn 50 mm/s into 25. [Read the lines from both runs →](docs/short-runs.md#robot-soccer--two-runs-two-days-apart)
 
 ## Install once
 
