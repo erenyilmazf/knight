@@ -94,8 +94,11 @@ original command in place. Choose **Whole entry** to switch both together.
 
 - The left size bar is the command; the right is its output. Filled means on,
   outlined means off. You can still read and edit the saved text.
-- **Add text…** saves a message. **Mark \*** bookmarks an entry so you can find
-  it later with **Marked \***. Bookmarking and switching are independent.
+- **Add text…** saves a message. **Name checked…** labels the checked entries;
+  choose **Named** to find them. A name never links their ON/OFF switches.
+  Old unnamed stars appear under the name `bookmarked`.
+- Rows are always compact. Select shape text and press Ctrl+C to copy it,
+  or use **Save text…** for the whole displayed shape.
 - In a terminal without PyQt6 or a graphical display, F6 shows a text table.
   In F8, `app.show_context(json_output=True)` prints the rows as JSON.
 

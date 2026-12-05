@@ -849,16 +849,19 @@ class Session:
         groups = self.state["groups"]
         self.state.setdefault("next_group_id", max((g["id"] for g in groups), default=0) + 1)
         self.state.setdefault("wire_outgoing_since", time.time())
-        # Convert old named bookmarks once on opening; keep their ON/OFF choices.
+        # Preserve old memory names and switches; give unnamed stars a searchable label.
         off = set(self.state.get("off_groups", []))
         for memory in self.state.pop("memories", []):
             ids = set(memory["groups"])
             for group in groups:
                 if group["id"] in ids:
                     group["marked"] = True
-                    if memory.get("name"):
-                        group.setdefault("label", memory["name"])
+                    if memory.get("name") and not group.get("label"):
+                        group["label"] = memory["name"]
             off = off - ids if memory["active"] else off | ids
+        for group in groups:
+            if group.pop("marked", False) and not group.get("label"):
+                group["label"] = "bookmarked"
         self.state["off_groups"] = sorted(off)
         self.recover_pending()
         self.save()
@@ -1360,7 +1363,7 @@ def make_context_window(owner, read_only=False):
     """Create a local dialog. The caller/console keeps its Session and file lock."""
     import html
     from PyQt6.QtCore import Qt, QTimer, QEventLoop, QSaveFile, QIODevice
-    from PyQt6.QtGui import QKeySequence, QShortcut, QColor, QBrush, QFont, QPalette, QTextCursor
+    from PyQt6.QtGui import QKeySequence, QShortcut, QColor, QBrush, QPalette, QTextCursor
     from PyQt6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
         QLabel, QLineEdit, QComboBox, QSplitter, QTreeWidget, QTreeWidgetItem,
         QTextBrowser, QPushButton, QAbstractItemView, QMessageBox, QPlainTextEdit, QDialogButtonBox, QInputDialog,
@@ -1493,8 +1496,7 @@ def make_context_window(owner, read_only=False):
 
         def sizeHint(self, option, index):
             size = super().sizeHint(option, index)
-            if self.window.dense_toggle.isChecked():
-                size.setHeight(max(14, option.fontMetrics.height()))
+            size.setHeight(max(14, option.fontMetrics.height()))
             return size
 
         def paint(self, painter, option, index):
@@ -1556,14 +1558,6 @@ def make_context_window(owner, read_only=False):
             screen = QApplication.primaryScreen().availableGeometry()
             self.resize(min(1400, int(screen.width()*.94)), min(880, int(screen.height()*.9)))
             layout = QVBoxLayout(self)
-            if read_only:
-                hint = "Read-only preview. Reopen the same console and press F6 to delete."
-            else:
-                hint = "Check any entries to turn off/on or delete. Shift/Ctrl selects rows."
-            self.hint_label = QLabel(hint); layout.addWidget(self.hint_label)
-            self.size_status = QLabel(); self.size_status.setWordWrap(True)
-            self.size_status.setTextFormat(Qt.TextFormat.PlainText)
-            layout.addWidget(self.size_status)
             shape_bar = QHBoxLayout()
             self.shape_toggle = QPushButton(); self.shape_toggle.setCheckable(True)
             self.shape_toggle.setChecked(previous.get('shape_open', True))
@@ -1573,17 +1567,10 @@ def make_context_window(owner, read_only=False):
             self.shape_mode.setCurrentText(previous.get('shape_mode', 'Entries'))
             self.shape_mode.setToolTip('Entries: one mark per saved group. Deleted span and Shape only: deletion-marker width uses the number of digits in the distinct removed-ID count. [?] means unknown. Width is not bytes or time.')
             shape_bar.addWidget(self.shape_mode)
-            self.copy_shape_button = QPushButton('Copy shape')
-            self.copy_shape_button.setToolTip('Copy only graphical rows at the selected scale, without headings or group-ID prefixes.')
-            self.copy_shape_button.clicked.connect(lambda: QApplication.clipboard().setText(self.shape_graphics))
-            shape_bar.addWidget(self.copy_shape_button)
             self.save_shape_button = QPushButton('Save text…')
             self.save_shape_button.setToolTip('Save exactly the displayed shape as UTF-8: headings and IDs in Entries/Deleted span, graphical rows in Shape only.')
             self.save_shape_button.clicked.connect(self.save_shape_text)
             shape_bar.addWidget(self.save_shape_button)
-            self.dense_toggle = QPushButton("Dense view"); self.dense_toggle.setCheckable(True)
-            self.dense_toggle.setToolTip("Compact rows and hide the size summary. Memory controls stay visible; context and shape choice stay unchanged.")
-            shape_bar.addWidget(self.dense_toggle)
             layout.addLayout(shape_bar)
             self.shape_view = ShapeView(self); self.shape_view.setReadOnly(True)
             self.shape_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -1602,7 +1589,7 @@ def make_context_window(owner, read_only=False):
             bar = QHBoxLayout()
             self.search = QLineEdit(); self.search.setPlaceholderText("Search saved text…  (Ctrl+F)")
             self.search.setClearButtonEnabled(True); bar.addWidget(self.search, 1)
-            self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Runs", "Wire", "Loaded text", "Deletion markers", "Marked *"])
+            self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Runs", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
             self.order = QComboBox(); self.order.addItems(["Chronological", "Newest first", "Largest first", "Older + larger", "Newer + larger"])
             self.order.setToolTip("Combined orders add time rank and Content KiB rank equally; lower total comes first, size breaks ties. Time is saved order. OFF rows retain their existing marker-size accounting. Type and text filters still apply.")
@@ -1619,7 +1606,12 @@ def make_context_window(owner, read_only=False):
             self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
             self.tree.setUniformRowHeights(True)
-            self.normal_tree_font = QFont(self.tree.font())
+            font = self.tree.font()
+            if font.pointSizeF() > 0:
+                font.setPointSizeF(max(8.0, font.pointSizeF() - 2))
+            else:
+                font.setPixelSize(max(11, font.pixelSize() - 2))
+            self.tree.setFont(font)
             self.item_delegate = ContextItemDelegate(self)
             self.tree.setItemDelegate(self.item_delegate)
             for i, width in enumerate((30, 120, 55, 85, 90, 100, 202)):
@@ -1636,11 +1628,6 @@ def make_context_window(owner, read_only=False):
             mark = QPushButton("Check selection"); mark.clicked.connect(lambda: self.mark_selected(True))
             unmark = QPushButton("Clear checks"); unmark.clicked.connect(self.clear_checks)
             bottom.addWidget(mark); bottom.addWidget(unmark)
-            self.mark_button = QPushButton("Mark *")
-            self.unmark_button = QPushButton("Unmark")
-            self.mark_button.clicked.connect(lambda: self.mark_checked(True))
-            self.unmark_button.clicked.connect(lambda: self.mark_checked(False))
-            bottom.addWidget(self.mark_button); bottom.addWidget(self.unmark_button)
             self.name_button = QPushButton("Name checked…")
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
@@ -1677,8 +1664,6 @@ def make_context_window(owner, read_only=False):
             self.toggle_shape(self.shape_toggle.isChecked())
             self.reload()
             self.shape_mode.currentIndexChanged.connect(self.render_shape)
-            self.dense_toggle.toggled.connect(self.toggle_dense)
-            self.dense_toggle.setChecked(previous.get('dense', False))
             if previous.get('id') in self.nodes and not self.nodes[previous['id']].isHidden():
                 self.tree.setCurrentItem(self.nodes[previous['id']])
                 self.tree.verticalScrollBar().setValue(previous.get('scroll', 0))
@@ -1743,10 +1728,10 @@ def make_context_window(owner, read_only=False):
             mode = self.shape_mode.currentText()
             snapshot = self.shape_snapshot
             rows = context_shape_rows(snapshot, logarithmic=mode != 'Entries')
-            self.shape_graphics = '\n'.join(''.join(token for _, token in row) for row in rows)
+            graphics = '\n'.join(''.join(token for _, token in row) for row in rows)
             annotated = context_shape(snapshot, mode='Entries' if mode == 'Entries' else 'Deleted span')
             scroll = self.shape_view.verticalScrollBar().value()
-            self.shape_view.setPlainText(self.shape_graphics if mode == 'Shape only' else annotated)
+            self.shape_view.setPlainText(graphics if mode == 'Shape only' else annotated)
             self.shape_summary.setText(annotated.splitlines()[3].replace('Retained entries: ', ''))
             # Match the rendered tail rows to their explicit snapshot tokens.
             # Qt block positions handle Unicode/UTF-16 in preceding headings.
@@ -1792,34 +1777,11 @@ def make_context_window(owner, read_only=False):
             self.tree.scrollToItem(node, QAbstractItemView.ScrollHint.PositionAtCenter)
             self.show_entry(node)
 
-        def toggle_dense(self, dense):
-            top = self.tree.itemAt(0, 0)
-            top_rect = self.tree.visualItemRect(top) if top else None
-            fraction = top_rect.top() / top_rect.height() if top_rect and top_rect.height() else 0
-            scroll = self.tree.verticalScrollBar().value()
-            reading_scroll = self.reader.verticalScrollBar().value()
-            for widget in (self.hint_label, self.size_status):
-                widget.setVisible(not dense)
-            font = QFont(self.normal_tree_font)
-            if dense:
-                if font.pointSizeF() > 0:
-                    font.setPointSizeF(max(8.0, font.pointSizeF() - 2))
-                else:
-                    font.setPixelSize(max(11, font.pixelSize() - 2))
-            self.tree.setFont(font)
-            self.layout().activate()
-            self.tree.doItemsLayout()
-            if top:
-                rect = self.tree.visualItemRect(top)
-                scroll = self.tree.verticalScrollBar().value() + rect.top() - round(fraction * rect.height())
-            self.tree.verticalScrollBar().setValue(scroll)
-            self.reader.verticalScrollBar().setValue(reading_scroll)
-
         def update_controls(self):
             allowed = not self.read_only and not self._deleting and not getattr(self.owner, 'busy', False)
             self.add_text_button.setEnabled(allowed)
-            for button in (self.off_checked_button, self.on_checked_button, self.mark_button,
-                           self.unmark_button, self.name_button, self.delete_button):
+            for button in (self.off_checked_button, self.on_checked_button,
+                           self.name_button, self.delete_button):
                 button.setEnabled(allowed and bool(self.checked))
 
         def set_checked_active(self, active):
@@ -1835,9 +1797,6 @@ def make_context_window(owner, read_only=False):
                                             text=names.pop() if len(names) == 1 else '')
             if ok:
                 self.change_context(self.checked, lambda: self.owner.name_entries(self.checked, name))
-
-        def mark_checked(self, marked):
-            return self.change_context(self.checked, lambda: self.owner.set_marked(self.checked, marked))
 
         def change_context(self, ids, action):
             if self.read_only or self._deleting or not ids or getattr(self.owner, 'busy', False):
@@ -1874,24 +1833,7 @@ def make_context_window(owner, read_only=False):
             reading_scroll = self.reader.verticalScrollBar().value()
             with self.owner.session.state_lock:
                 snapshot = copy.deepcopy(self.owner.session.state)
-                config = dict(self.owner.session.config)
-                request_bytes = len(payload_bytes(dict(self.owner.body('CHAT', 1), stream=True)))
             groups = snapshot['groups']
-            token_limit = min(config['active_input_tokens'], config['context_window'] - config['max_output_tokens'])
-            size_text = (f"text request now: {request_bytes:,} / {config['active_input_bytes']:,} bytes"
-                         f" · input-token allowance: {token_limit:,} after output reserve"
-                         f"\nCommand output cap: {config['observation_bytes']:,} bytes; full output stays in the saved log.")
-            latest = next((g for g in reversed(groups) if isinstance(g.get('usage'), dict)
-                           and type(g['usage'].get('input_tokens')) is int), None)
-            if latest is not None:
-                usage = latest['usage']; cached = (usage.get('input_tokens_details') or {}).get('cached_tokens')
-                size_text += f"\nLast retained API {latest.get('call', '?')}: {usage['input_tokens']:,} input tokens"
-                if type(cached) is int:
-                    size_text += f" · {cached:,} cached"
-            else:
-                size_text += "\nNo recorded API token count."
-            self.size_status.setText(size_text)
-            self.size_status.setToolTip("Built locally from current saved context, with no new message or Wire intake. No API call. Token count is from a past call, not a conversion from bytes.")
             self.shape_snapshot = snapshot
             self.render_shape()
             self.inclusion_fingerprint = payload_bytes(snapshot.get('off_groups', []))
@@ -1945,8 +1887,6 @@ def make_context_window(owner, read_only=False):
                         preview = badge + ' ' + preview
                 if g.get('label'):
                     preview = g['label'] + ' · ' + preview
-                if g.get('marked'):
-                    preview = '* ' + preview
                 stamp = (g.get('time') or '?')[:16].replace('T', ' ')
                 item = QTreeWidgetItem(["", stamp, context_call_number(g), names.get(g['kind'], g['kind']), f"{r['content_delta_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
                 item.setData(0, Qt.ItemDataRole.UserRole, n)
@@ -1974,8 +1914,8 @@ def make_context_window(owner, read_only=False):
             kind = self.kind.currentText()
             if kind == 'All entries':
                 return True
-            if kind == 'Marked *':
-                return bool(group.get('marked'))
+            if kind == 'Named':
+                return bool(group.get('label'))
             kinds = {'Human': ('human', 'human-file'), 'Runs': ('request',), 'Wire': ('peer',),
                      'Loaded text': ('reference',), 'Deletion markers': ('gap', 'deletion')}
             return group['kind'] in kinds[kind]
@@ -2018,7 +1958,7 @@ def make_context_window(owner, read_only=False):
                                                        if text and folded})
             chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre{white-space:pre-wrap;font-family:monospace;} .body{white-space:pre-wrap;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
             call = context_call_number(g)
-            heading = f"Group {n}" + (" *" if g.get("marked") else "") + (f" · API {call}" if call else "")
+            heading = f"Group {n}" + (f" · API {call}" if call else "")
             heading += f" · Content: {r['content_delta_bytes']/1024:,.1f} KiB · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
             if not r['context_active']:
                 heading += " · WHOLE ENTRY OFF"
@@ -2246,7 +2186,6 @@ def make_context_window(owner, read_only=False):
                                          'shape_open': self.shape_toggle.isChecked(),
                                          'shape_mode': self.shape_mode.currentText(),
                                          'shape_height': self.vertical_splitter.sizes()[0] if self.shape_toggle.isChecked() else self.shape_height,
-                                         'dense': self.dense_toggle.isChecked(),
                                          'expanded': {n: set(parts) for n, parts in self.expanded.items()
                                                       if n in self.groups}}
             super().done(result)
@@ -3013,11 +2952,6 @@ class App:
         self.record_git('before context ' + label, required=True)
         self._save_switches(updated, 'context ' + label, push)
         return True
-
-    def set_marked(self, ids, marked=True):
-        if type(marked) is not bool:
-            raise ValueError("Use True or False")
-        return self._set_entry_note(ids, 'marked', marked, 'mark entries' if marked else 'unmark entries')
 
     def name_entries(self, ids, name):
         return self._set_entry_note(ids, 'label', name.strip(), 'name entries')
