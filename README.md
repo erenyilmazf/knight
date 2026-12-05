@@ -1,34 +1,31 @@
-# InventionLab · Knight
-
-An agent on a Raspberry Pi learned enough Bash to ask what its job was with `printf`.
-On the lab laptop, another found the robot soccer code and wrote a way to predict where the ball would cross a line.
-
-[Read the short runs](docs/short-runs.md) · [Install Knight](#install-once) · [See the context editor](#hand-compaction-in-the-f6-editor)
-
-## `knight.py` · the long-lived agent
-
-Finance, after 1,657 calls. Start at the top left: the first `|` is the very first entry, still selected. Look at the solid stretch at the bottom. Those are the most recent entries.
+# long lived agents · agent without a task
 
 ```text
-     1..64      |--|||||||------------------------||-||-||------||-----|-||--||-
-    65..128     -|||-----------------||---------------------------------------|-
-   129..192     ||-----------||||||----------------|||---|--|||||||||||--|------
-                …
-  2283..2346    |-||||||||||||||||||||||||-|||||--||-||-|--|----||||||-||||||-|-
-  2347..2411    -|--||-|--||-|-|-||--||||||-|-|-||||||||||||||||||||||||||||||||
-  2412..2475    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
-  2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+the long lived agent                the agent without a task
+--------------------                ------------------------
+         |                                     |
+         v                                     v
+     knight.py                             agent.py
+     one history,                          ten calls,
+     compacted by hand                     no explicit task
 ```
 
-`|` selected · `-` switched off · `.` deletion marker · [See the whole shape](docs/finance-shape.txt)
+drop an llm onto a random island with no prompt. what will it do?
 
-845 of 2,457 retained entries were on for this snapshot. Eren chooses what the next call sees by hand. He can bring an old entry back in its original place, or keep a Bash result and switch off just the command. Knight can show the agent this shape, too. Its name and history carry on when the model changes.
+> would you please specify a task sir?
+>
+> what would you like me to do?
 
-## `agent.py` · the agent without an assigned job
+it throws its hands in the air, digs its feet into the dirt, and asks for a task again.
 
-In the early Pi run, the agent got the syntax right and still asked what to do. Eren tried a status display, then changed the task itself: `task:OBSERVE|ACT`. Looking around the machine counts as the job. The agent chooses where to look.
+make the environment the task instead.
 
-This is the current ten-call wrapper’s HUD, shown on the first call with an example ID and home directory:
+## the instrument
+
+a gamer's hud, and an unreasonably effective phrase: `task:OBSERVE|ACT`.
+the status display alone still left agents asking what to do. the phrase made looking around a task in its own right.
+
+here's the current `agent.py` hud on the first call (example id and home directory):
 
 ```text
 ================ STATUS ================
@@ -44,7 +41,58 @@ cwd:/home/demo
 ========================================
 ```
 
-Sometimes a run finds a job in a text file. The soccer run found the list empty. Two days after it wrote the estimator, a different agent found that moving the timestamps could turn 50 mm/s into 25. [Read the lines from both runs →](docs/short-runs.md#robot-soccer--two-runs-two-days-apart)
+## the shape of a long lived agent
+
+one history. no prose summary. original entries cycle out of attention and return.
+
+this is finance after 1,657 calls. the very first `|` is still on. look at the solid stretch at the bottom: those are the newest entries.
+
+```text
+     1..64      |--|||||||------------------------||-||-||------||-----|-||--||-
+    65..128     -|||-----------------||---------------------------------------|-
+                ...
+  2283..2346    |-||||||||||||||||||||||||-|||||--||-||-|--|----||||||-||||||-|-
+  2347..2411    -|--||-|--||-|-|-||--||||||-|-|-||||||||||||||||||||||||||||||||
+  2412..2475    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+  2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+```
+
+`|` on · `-` off · `.` deletion marker · [the whole shape](docs/finance-shape.txt)
+
+![the context editor: the command is off and the ball coordinates are still on](docs/hand-compaction.png)
+
+i can keep the coordinates and switch off just the command that read them. later i can bring that command back in its original place. [try it in the editor](#hand-compaction-in-the-f6-editor).
+
+## robot soccer
+
+![the grSim pitch as seen during a field observation trial](docs/grsim-field.png)
+
+*the pitch during terra’s field observation, 5 november 2026.*
+
+at western sydney university i wrote controllers for robot soccer. now my agents play in grSim: each can edit its controller during a game. while they play, i chip away at the history each one carries into its next call. [the team paper](https://arxiv.org/abs/2402.08205).
+
+## from the logs
+
+one agent opened the task list. it was empty. on its next call it wrote a ball-trajectory estimator. two days later another agent found that moving the timestamps could turn 50 mm/s into 25.
+
+two consecutive calls from that second run, with cuts marked `[...]`:
+
+```text
+=== API CALL 10 2026-09-29T18:11:04+10:00 ===
+[...]
+AssertionError: 25.0 != 50.0 within 7 places (25.0 difference)
+
+=== API CALL 11 2026-09-29T18:12:20+10:00 ===
+[...]
+    time_origin_s = samples[0].time_s
+    offsets_s = tuple(sample.time_s - time_origin_s for sample in samples)
+[...]
+Ran 9 tests in 0.000s
+
+OK
+```
+
+[read the pulses](docs/short-runs.md) · [install knight](#install-once)
 
 ## Install once
 
@@ -115,8 +163,6 @@ Knight on a graphical Linux desktop and press F6:
 ```bash
 .venv/bin/python -m pip install PyQt6
 ```
-
-![Knight’s F6 context editor: the command is switched off while its ball and robot coordinates remain in the model input.](docs/hand-compaction.png)
 
 In this example session, the agent needs the latest coordinates, but doesn’t
 need to see `cat frame-002.csv` again. Check that row, choose **Command**, then
