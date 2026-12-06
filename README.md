@@ -10,22 +10,25 @@ the long lived agent                the agent without a task
      compacted by hand                     no explicit task
 ```
 
-drop an llm onto a random island with no prompt. what will it do?
+drop an llm onto a random island with no prompt, what will it do?
 
-> would you please specify a task sir?
->
-> what would you like me to do?
+"would you please specify a task sir?"
 
-it throws its hands in the air, digs its feet into the dirt, and asks for a task again.
+"would you clarify the work needed?"
+
+"what would you like me to do?"
+
+it will throw its hands in the air, dig its feet into the dirt, and repeatedly ask for a task (yes, we tried it).
+
+the solution:
 
 make the environment the task instead.
 
 ## the instrument
 
-a gamer's hud, and an unreasonably effective phrase: `task:OBSERVE|ACT`.
-the status display alone still left agents asking what to do. the phrase made looking around a task in its own right.
+a gamer's hud. and an unreasonably effective phrase: `task:OBSERVE|ACT`.
 
-here's the current `agent.py` hud on the first call (example id and home directory):
+`agent.py` · current hud · example id and directory
 
 ```text
 ================ STATUS ================
@@ -43,9 +46,9 @@ cwd:/home/demo
 
 ## the shape of a long lived agent
 
-one history. no prose summary. original entries cycle out of attention and return.
+one history. no prose summary compaction. original entries can cycle out of attention and return.
 
-this is finance after 1,657 calls. the very first `|` is still on. look at the solid stretch at the bottom: those are the newest entries.
+finance · 1,657 calls · 845 of 2,457 retained entries on
 
 ```text
      1..64      |--|||||||------------------------||-||-||------||-----|-||--||-
@@ -57,42 +60,28 @@ this is finance after 1,657 calls. the very first `|` is still on. look at the s
   2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 ```
 
-`|` on · `-` off · `.` deletion marker · [the whole shape](docs/finance-shape.txt)
+`|` on · `-` off · `.` deletion marker · [full trajectory shape](docs/finance-shape.txt)
 
-![the context editor: the command is off and the ball coordinates are still on](docs/hand-compaction.png)
+![context editor: ball coordinates on, command off](docs/hand-compaction.png)
 
-i can keep the coordinates and switch off just the command that read them. later i can bring that command back in its original place. [try it in the editor](#hand-compaction-in-the-f6-editor).
+`cat frame-002.csv` off · ball and robot coordinates on · [F6 controls](#hand-compaction-in-the-f6-editor)
 
 ## robot soccer
 
-![the grSim pitch as seen during a field observation trial](docs/grsim-field.png)
+![grSim field observation](docs/grsim-field.png)
 
-*the pitch during terra’s field observation, 5 november 2026.*
+grSim · independent controllers · controller edits during play · agent-to-agent messages
 
-at western sydney university i wrote controllers for robot soccer. now my agents play in grSim: each can edit its controller during a game. while they play, i chip away at the history each one carries into its next call. [the team paper](https://arxiv.org/abs/2402.08205).
+[TurtleRabbit · WSU RoboCup SSL team paper](https://arxiv.org/abs/2402.08205)
 
-## from the logs
+| robotics artifact | recorded result | lab commit |
+| --- | --- | --- |
+| ball-trajectory estimator | velocity in mm/s; predicted line crossing | `e2bf85b` |
+| clock-origin regression test | same positions, shifted timestamps: 25 vs 50 mm/s before the fix | `9d8e28b` |
 
-one agent opened the task list. it was empty. on its next call it wrote a ball-trajectory estimator. two days later another agent found that moving the timestamps could turn 50 mm/s into 25.
+## logs
 
-two consecutive calls from that second run, with cuts marked `[...]`:
-
-```text
-=== API CALL 10 2026-09-29T18:11:04+10:00 ===
-[...]
-AssertionError: 25.0 != 50.0 within 7 places (25.0 difference)
-
-=== API CALL 11 2026-09-29T18:12:20+10:00 ===
-[...]
-    time_origin_s = samples[0].time_s
-    offsets_s = tuple(sample.time_s - time_origin_s for sample in samples)
-[...]
-Ran 9 tests in 0.000s
-
-OK
-```
-
-[read the pulses](docs/short-runs.md) · [install knight](#install-once)
+[full terminal logs](docs/short-runs.md) · [install knight](#install-once)
 
 ## Install once
 
@@ -164,10 +153,8 @@ Knight on a graphical Linux desktop and press F6:
 .venv/bin/python -m pip install PyQt6
 ```
 
-In this example session, the agent needs the latest coordinates, but doesn’t
-need to see `cat frame-002.csv` again. Check that row, choose **Command**, then
-**Turn off checked**. The output stays on. **Turn on checked** restores the
-original command in place. Choose **Whole entry** to switch both together.
+Check a row, choose **Command** or **Output**, then **Turn off checked** or
+**Turn on checked**. Choose **Whole entry** to switch both together.
 
 - The left size bar is the command; the right is its output. Filled means on,
   outlined means off. You can still read and edit the saved text.
@@ -217,17 +204,9 @@ records the interaction for later review.
 
 ## Project
 
-Built by Eren Yilmaz and AI agents as part of InventionLab. Knight is used to
-operate long-running agents, develop Linux tools and investigate real systems.
+InventionLab · Eren Yilmaz and AI agents · Linux
 
-One robotics application uses competitive grSim soccer controllers. The
-underlying Western Sydney University RoboCup project is described in
-[TurtleRabbit 2024 SSL Team Description Paper](https://arxiv.org/abs/2402.08205),
-[DOI 10.48550/arXiv.2402.08205](https://doi.org/10.48550/arXiv.2402.08205).
-
-This first source export contains Knight and its local Wire/voice helpers.
-RoboCup demonstrations and the shared Linux environment are prospective
-companion releases.
+Public source: `knight.py`, `tools/wire.py`, `tools/voice.py`.
 
 ## Licence
 
