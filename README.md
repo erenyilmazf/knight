@@ -110,44 +110,6 @@ Recorded: 2026-10-11T07:45:03.838+11:00
 
 [agent.py logs](docs/short-runs.md) · [install knight](#install-once)
 
-## agents without a task
-
-### the little known problem
-
-drop an llm onto a random island with no prompt, what will it do?
-
-"would you please specify a task sir?"
-
-"would you clarify the work needed?"
-
-"what would you like me to do?"
-
-it will throw its hands in the air, dig its feet into the dirt, and repeatedly ask for a task (yes, we tried it).
-
-the solution:
-
-make the environment the task instead.
-
-## the instrument
-
-a gamer's hud. and an unreasonably effective phrase: `task:OBSERVE|ACT`.
-
-`agent.py` · current hud · example id and directory
-
-```text
-================ STATUS ================
-An action is a Bash command.
-A_OBSERVE := {a | a is a read-only Bash command}
-A_ACT := {a | a is a state-changing Bash command}
-task:execute a ∈ A_OBSERVE ∪ A_ACT
-response:raw bash
-agent_id:a1b2c3d4
-action_number:1/10
-actions_remaining_after_this:9
-cwd:/home/demo
-========================================
-```
-
 ## the shape of a long lived agent
 
 one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.   
@@ -209,6 +171,43 @@ notice: the recent stretch of memory at the bottom is switched on. as you go bac
 the entries become sparse with lighter spread. these entries can be rapidly cycled between calls.   
 ```
 
+## agents without a task
+
+### the little known problem
+
+drop an llm onto a random island with no prompt, what will it do?
+
+"would you please specify a task sir?"
+
+"would you clarify the work needed?"
+
+"what would you like me to do?"
+
+it will throw its hands in the air, dig its feet into the dirt, and repeatedly ask for a task (yes, we tried it).
+
+the solution:
+
+make the environment the task instead.
+
+## the instrument
+
+a gamer's hud. and an unreasonably effective phrase: `task:OBSERVE|ACT`.
+
+`agent.py` · current hud · example id and directory
+
+```text
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash
+agent_id:a1b2c3d4
+action_number:1/10
+actions_remaining_after_this:9
+cwd:/home/demo
+========================================
+```
 
 ==============================================================================================================
 
