@@ -114,6 +114,8 @@ the entries become sparse with lighter spread. these entries can be rapidly cycl
 
 ## robot soccer
 
+### agents playing live soccer using pre-existing RoboCup simulator grSim
+
 ![grSim field observation](docs/grsim-field.png)
 
 grSim · independent controllers · controller edits during play · agent-to-agent messages
