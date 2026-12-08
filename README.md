@@ -105,7 +105,7 @@ the entries become sparse with lighter spread. these entries can be rapidly cycl
 
 
 
-==========================================================================================================
+===============================================================================================================
 
 ![context editor: ball coordinates on, command off](docs/hand-compaction.png)
 
