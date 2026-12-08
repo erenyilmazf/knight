@@ -1,5 +1,7 @@
 # long lived agents · agent without a task
 
+## two general purpose agents
+
 ```text
 the long lived agent                the agent without a task
 --------------------                ------------------------
