@@ -118,7 +118,7 @@ the entries become sparse with lighter spread. these entries can be rapidly cycl
 
 grSim · independent controllers · controller edits during play · agent-to-agent messages
 
-Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · groups `1582–1583`, API calls `1129–1130`. Console text copied verbatim from `git_game_engine_robocup_log.txt`.
+Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · groups `1582–1583`, API calls `1129–1130`.
 
 ```text
 Group 1582 · API 1129 · Content: 3.3 KiB · Reasoning: 0.0 KiB · Command switch ON (783 B saved) · Output switch ON (1,275 B saved)
