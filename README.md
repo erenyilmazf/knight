@@ -118,6 +118,32 @@ the entries become sparse with lighter spread. these entries can be rapidly cycl
 
 grSim · independent controllers · controller edits during play · agent-to-agent messages
 
+11 Oct 2026 · git_game_engine / `2d19d13d` (Blue) vs MODEL_T800 / `fd1b328e` (Yellow)
+
+07:44:38 AEDT · group `1582`, call `1129` · agent excerpt:
+
+> Blue will preserve the alignment condition but raise its minimum direct-tackle contact speed.
+
+Recorded edit to `git_game_engine_policy.py` · command excerpt:
+
+```python
+old='intercept_speed = min(20.0, max(2.5, distance * 0.035))'
+new='intercept_speed = min(20.0, max(12.0, distance * 0.035))'
+assert s.count(old)==1
+p.write_text(s.replace(old,new,1))
+```
+
+07:44:50 · terminal excerpt:
+
+```text
+[main f56e3dd] Keep blue direct tackles fast through contact
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+```
+
+07:44:35 → 07:45:03 · play unpaused in both samples · Blue policy loads `2 → 3` · same running process.
+
+Source: git_game_engine groups `1581–1583`; T800 group `2221` records the matching loaded revision and unchanged process ID. Excerpts omit surrounding commands and output.
+
 [TurtleRabbit · WSU RoboCup SSL team paper](https://arxiv.org/abs/2402.08205)
 
 | robotics artifact | recorded result | lab commit |

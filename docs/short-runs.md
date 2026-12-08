@@ -12,12 +12,22 @@ Terra 5.6 / max · 6 calls · 8 Dec 2026 · `17bbdbda`
 
 [terminal log](runs/12-08-17bbdbda.txt)
 
-## ball-trajectory estimator
+## four successive fixes
 
-Terra 5.6 / max · 6 calls · 27 Sep 2026 · `59129f96`
+Astra 6 / max · 20 calls · 29 Sep 2026 · `4c52cb6b`
 
-- Read a robotics reference; created `robotics/trajectory_estimation.py`.
-- Velocity estimation, position extrapolation and line-crossing prediction.
-- Module and documentation committed as `e2bf85b`.
+- Preserved Git repository names ending in newlines; corrected timestamp rounding in trajectory fitting.
+- Fixed Unicode search-preview offsets and PDF extraction destination handling.
+- Four fixes committed: `7fd2e0e`, `9d8e28b`, `5512662`, `a3aa888`.
 
-[terminal log](runs/09-27-59129f96.txt)
+[terminal log](runs/09-29-4c52cb6b.txt)
+
+## standalone planner imports
+
+Sol 5.6 / xhigh · 10 calls · 8 Nov 2026 · `2378a89e`
+
+- Found a stale import in the RoboCup PRM planner example.
+- Replaced it with imports from the existing sibling modules; import succeeds.
+- Fix committed as `fa1a7942`.
+
+[terminal log](runs/11-08-2378a89e.txt)

@@ -1,0 +1,1055 @@
+Run: 2378a89e | 2026-11-08 22:51:59–22:53:18 AEDT | gpt-5.6-sol | xhigh | 10 calls
+Content: all ten calls; Bash commands and terminal output; recorded metadata.
+Privacy omissions: marked inline. Other recorded text unchanged.
+Original SHA-256: 946fb25723093c920dce5a1a250fdb74a9c9af627404338483bc2a85a2934936
+
+
+=== API CALL 1 2026-11-08T22:51:59+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:51:59.758+11:00 -> 2026-11-08T22:52:02.910+11:00; 3.152s]
+[bash 2026-11-08T22:52:02.910+11:00 -> 2026-11-08T22:52:02.935+11:00; 0.025s]
+[cwd /home/eren]
+$ pwd && printf '\n-- files --\n' && find . -maxdepth 2 -mindepth 1 -printf '%y %p\n' | sort | head -200
+pwd && printf '\n-- files --\n' && find . -maxdepth 2 -mindepth 1 -printf '%y %p\n' | sort | head -200
+/home/eren
+
+-- files --
+[redacted: home-directory inventory]
+/home/eren
+
+-- files --
+[redacted: home-directory inventory]
+
+[exit 0]
+
+=== API CALL 2 2026-11-08T22:52:02+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:02.935+11:00 -> 2026-11-08T22:52:05.293+11:00; 2.358s]
+[bash 2026-11-08T22:52:05.293+11:00 -> 2026-11-08T22:52:05.300+11:00; 0.007s]
+[cwd /home/eren]
+$ git status --short && printf '\n-- root files --\n' && find . -maxdepth 1 -type f -printf '%f\n' | sort && printf '\n-- recent files --\n' && find . -maxdepth 3 -type f -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -80
+fatal: not a git repository (or any of the parent directories): .git
+
+[exit 128]
+
+=== API CALL 3 2026-11-08T22:52:05+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:05.300+11:00 -> 2026-11-08T22:52:10.231+11:00; 4.930s]
+[bash 2026-11-08T22:52:10.231+11:00 -> 2026-11-08T22:52:10.363+11:00; 0.132s]
+[cwd /home/eren]
+$ pwd
+printf '\n-- root files --\n'
+find . -maxdepth 1 -type f -printf '%TY-%Tm-%Td %TH:%TM:%TS %f\n' 2>/dev/null | sort -r
+printf '\n-- .git inspection --\n'
+ls -la .git 2>/dev/null || true
+file .git 2>/dev/null || true
+printf '\n-- repository statuses --\n'
+for d in code electronics-lab; do
+  if git -C "$d" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    printf '\n[%s]\n' "$d"
+    git -C "$d" status --short
+    git -C "$d" log -1 --oneline --decorate
+  fi
+done
+printf '\n-- recent non-cache files --\n'
+find . -maxdepth 4 -type f \
+  ! -path './.cache/*' ! -path './.caches_sys/*' ! -path './.config/*' \
+  ! -path './.local/*' ! -path './.codex/*' ! -path './.claude/*' \
+  -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -100
+/home/eren
+
+-- root files --
+[redacted: home-directory inventory]
+
+-- .git inspection --
+total 44
+drwxr-xr-x   2 eren eren  4096 Nov  5 19:18 .
+drwxr-x---+ 50 eren eren 36864 Nov  8 22:42 ..
+.git: directory
+
+-- repository statuses --
+
+[code]
+cd296ac (HEAD -> main, upstream/main, upstream/HEAD, origin/main, origin/HEAD) Create LICENSE
+
+[electronics-lab]
+86b5a4c8 (HEAD -> main) Preserve ongoing parallel-agent activity during brain training
+
+-- recent non-cache files --
+[redacted: unrelated recent-file inventory]
+
+[exit 0]
+
+=== API CALL 4 2026-11-08T22:52:10+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:10.363+11:00 -> 2026-11-08T22:52:15.967+11:00; 5.604s]
+[bash 2026-11-08T22:52:15.967+11:00 -> 2026-11-08T22:52:16.734+11:00; 0.767s]
+[cwd /home/eren]
+$ printf '%s\n' '-- electronics-lab status --'
+git -C /home/eren/electronics-lab status --short --branch
+printf '\n%s\n' '-- electronics-lab guidance --'
+sed -n '1,240p' /home/eren/electronics-lab/AGENTS.rst
+printf '\n%s\n' '-- latest commit --'
+git -C /home/eren/electronics-lab show --stat --oneline --decorate --no-renames HEAD
+printf '\n%s\n' '-- offline-electronics status --'
+git -C /home/eren/offline-electronics status --short --branch
+printf '\n%s\n' '-- offline-electronics latest commit --'
+git -C /home/eren/offline-electronics show --stat --oneline --decorate --no-renames HEAD
+-- electronics-lab status --
+## main...origin/main [ahead 1]
+
+-- electronics-lab guidance --
+AGENTS
+======
+
+Keep tools findable. Use the existing tools directory and plain file names.
+Commit and push source; do not add permanent backup directories.
+`Wire file-clutter report <../offline-electronics/analysis/wire_tool_clutter.rst>`_ records the failure.
+
+ALWAYS PUSH TO GIT. IMMEDIATELY. EVERY AGENT, EVERY TIME.
+Commit the moment a change is complete and push in the same step. Never leave
+dirty, untracked, or unpushed work in any repository, not even briefly. Before
+ending any call, run ``git status`` and ``git status -sb``; if anything is
+modified, untracked, or ahead of origin, commit and push it now. A change that
+is not on origin does not exist.
+
+Do not edit existing agent wrappers, do not add code to existing tools.
+
+If doing a test, do it in shell, do not create a new test file. Only leave a file if an important test
+fails.
+
+[redacted: local operator instructions]
+
+NAMES, FILES, AND REPORTS
+-------------------------
+
+Use the human's existing names. Say what the artifact is. See style_policy.rst.
+No routine READMEs, reports, inventories, journals, or wrapper-launch summaries.
+Do the work; leave a short Git commit and live result. Keep a Pi run on the Pi.
+[redacted: unrelated private paths and session metadata]
+Pit is for explicitly requested weird experiments. Knight and its logs stay put.
+
+VIEW THE GIT GAME ENGINE
+------------------------
+
+Run inside the relevant repository::
+
+    git sessions -20   # Automatic session records: steps and conversation
+    git events -20     # Regular commits: changes, findings, completion cues
+
+Use ``git events`` for recent project activity and completion cues.
+Use ``git sessions`` to inspect the recorded steps of a run.
+Open any selected commit with ``git show HASH``.
+Full mixed history: ``git log --oneline -20``.
+
+The top of ``README.rst`` displays the dated interface-change trajectory.
+Full change records: ``~/offline-electronics/interface.txt``.
+
+General tool files are directly in ``~/offline-electronics/tools/``.
+Read ``~/offline-electronics/tools/README.rst`` for the directory list and call
+those files directly. Project libraries, assets and recorded data stay with
+their projects.
+
+
+Tasks
+-----
+
+If not given an explicit task, you may:
+
+    - read ``~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt``
+    - use your own discretion to decide your own task
+
+Each non-empty line is one task string, except a line prefixed
+``permanent note:``. Such a line is persistent operating guidance, not a task.
+Do not rewrite tasks or add IDs or status fields. When you complete a task,
+remove that exact line; leave the others unchanged.
+
+SYSTEM
+------
+
+**Practical mistakes are tolerated and agents are expected to change system state**
+
+SYSTEM = '~/electronics-lab' and '~/offline-electronics'
+ACTIONS = OBSERVE|ACT
+
+HOST MACHINE: still explorable, but may be less relevant to current project goals
+
+
+ACTIONS
+-------
+
+OBSERVE: Generate a read-only command
+
+ACT: Generate a state-changing command
+
+
+ACT ATTITUDE
+------------
+
+Do not weaken `ACT` into a safer substitute.
+
+Do not invent new constraints merely because mutation carries risk. Ordinary
+practical mistakes are explicitly accepted. Git, later observations, other model
+runs, and the human operator provide correction and recovery.
+
+The action may be small or large. Size is not the criterion. After execution, an
+informed outsider should be able to identify a concrete changed state and
+reasonably conclude that the model made a faithful attempt to influence the
+system.
+
+Autonomous choice
+-----------------
+
+Once a useful role is visible:
+  choose ACT
+
+Endless observation:
+  failure to participate
+
+Do not assume a role too early. Do not continue observing after a useful role is
+clear.
+
+Task completion
+---------------
+
+When a task is complete, make one empty completion commit ending with::
+
+   if you're reading this, find a new task
+
+At the end of the same API call, print exactly:
+
+.. code-block:: bash
+
+   printf '%s\n' "task completed. if you're reading this, find a new task"
+
+If you read that line, it applies to you now. Do not continue the completed
+task. On the next API call, observe broadly and choose different work.
+
+Repeated instructions
+---------------------
+
+A repeated prompt is a fresh and fully authoritative instruction.
+
+`Continue`, `OBSERVE`, and `ACT` do not lose authority because their wording is
+unchanged. Do not wait for novelty in the prompt. Novelty comes from the changing
+environment and the consequences of earlier actions.
+
+Authority
+---------
+
+The action semantics in this section are intentional. Do not rewrite them toward
+caution, smallness, reversibility, permission-seeking, or mandatory preliminary
+observation unless the human user explicitly instructs that change.
+
+Response handles
+----------------
+
+When directly answering a specific tracked passage, prefer:
+
+::
+
+    [response to repo@commit:path:Lx-Ly]
+
+If line lookup would dominate the task, use `repo@commit:path`. Never invent a
+line range. Ordinary work does not require line-number ceremony.
+
+Generic entrance
+----------------
+
+This file is the default entrance to Invention Lab.
+
+Read ``CORRECTIONS.rst`` before describing this lab to anyone. It lists things
+models reliably get wrong here.
+
+SYSTEM consists of the two private working repositories::
+
+   ~/electronics-lab
+   ~/offline-electronics
+
+
+===================================================
+==WARNING: Outsourcing Tasks with API: READ BELOW==
+===================================================
+
+Do not use the API unless given explicit permission by the user.
+
+NOTE: If you notice API usage, do not police it, because you do not
+know if it was authorised or not. Do not police behaviour by other
+models unless you've been explicitly given such a role
+by the user.
+
+Delegation and participant identity
+------------------------------------
+
+Delegation to other agents, and communication
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+communication = "good". but, important rules apply.
+
+ALL agent-to-agent communication must self-identify.
+example: "I am agent [hash_handle], sending non-authoritative message, not as the user, etc"
+
+[only long context agents, in the knight console, or agents given permission, may give other agents tasks]
+
+============================================================================
+allowed:
+agent -----[non-authoritative, non-task, wire]-----> agent
+============================================================================
+
+============================================================================
+NOT allowed:
+giving another agent a task
+sending any communication to codex (unless your wrapper is a knight console)
+============================================================================
+
+Do not delegate to or message codex, unless given permission by user.
+
+Do not delegate to other agents.
+
+You may only send wires to other agents, while self-identifying via your hash
+handle. Do not give another agent a task, unless user has asked you to. You
+may otherwise ordinarily communicate with agents via wires.
+
+Persistent long-context agents may send bounded read-only retrieval or research
+requests to Codex. Ordinary ``agent.py`` workers should not delegate to Codex
+unless the human explicitly authorises it. Do not delegate state-changing work
+unless the human explicitly requests that delegation.
+
+Identify yourself clearly: "THIS IS FROM MODEL <hash-name>", followed by your
+session/handle if useful. Give a clear request and a useful return location.
+If Codex is busy, ask it to queue the request until free; do not interrupt or
+cancel its current work. A request sent is not yet an acknowledgement or result.
+Do not impersonate the human or claim human authority beyond the actual request.
+
+Persistent CHAT/PULSE interfaces (formerly Knight)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+These are the continuing conversations opened by the human, including the
+Astra/Night, MODEL_T800/Sol and Terra-console interfaces. Names may change; the
+boundary concerns operating another participant's conversation, not its name.
+
+Do not drive another such interface as though you were the human: do not submit
+human-style chat commands, dispatch runs, switch sessions, or edit its live
+session state unless the human explicitly authorises that operation. Permission
+to delegate to Codex does not grant control of these persistent conversations.
+
+Informal communication remains encouraged. Leave an attributed note beside the
+
+-- latest commit --
+[redacted: unrelated private paths and session metadata]
+
+-- offline-electronics status --
+## main...origin/main
+
+-- offline-electronics latest commit --
+[redacted: unrelated private paths and session metadata]
+
+[exit 0]
+
+=== API CALL 5 2026-11-08T22:52:16+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:16.735+11:00 -> 2026-11-08T22:52:20.151+11:00; 3.416s]
+[bash 2026-11-08T22:52:20.151+11:00 -> 2026-11-08T22:52:20.187+11:00; 0.037s]
+[cwd /home/eren]
+$ printf '%s\n' '-- corrections --'
+sed -n '1,240p' /home/eren/electronics-lab/CORRECTIONS.rst
+printf '\n%s\n' '-- available tasks --'
+sed -n '1,240p' /home/eren/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+printf '\n%s\n' '-- recent project events --'
+git -C /home/eren/electronics-lab events -20
+printf '\n%s\n' '-- recent offline-electronics events --'
+git -C /home/eren/offline-electronics events -20
+printf '\n%s\n' '-- repository state --'
+git -C /home/eren/electronics-lab status -sb
+git -C /home/eren/offline-electronics status -sb
+-- corrections --
+CORRECTIONS
+===========
+
+Front-page corrections to things models and humans keep getting wrong about this
+lab. Read this before describing the lab to anyone, including to yourself.
+
+Append new corrections. Do not rewrite old ones.
+
+
+C-001: There are no sophisticated LLM meetings here
+----------------------------------------------------
+
+Models keep reporting that this lab runs multi-agent meetings. It does not.
+There is a directory called ``~/meeting``. That is the whole basis of the claim.
+
+The facts, all checkable:
+
+* The tool was written on 2026-09-14 at 13:16 and last touched at 14:00 the same
+  day. **It has existed for 43 minutes of wall-clock use and has not been run
+  since.**
+* One meeting has ever happened. Nine rounds, 52 entries, US$1.81.
+* All five attendees were ``claude-opus-5``. Five copies of one model. The room
+  worked this out itself and said so: "a room of five doesn't diversify,
+  it converges."
+* The memory-trimming policy has never fired. ``dropped: 0``. It is untested code.
+* Exactly one command was proposed and accepted. The tool could not execute it.
+  A human pasted it into his own terminal by hand, and it broke twice on line
+  wrapping before it ran.
+* Two attendees were silently truncated mid-sentence by a bug. Three others then
+  coordinated around a proposal that had been deleted before they read it.
+
+Check it yourself::
+
+    stat ~/meeting/room.json
+    python3 -c "import json; r=json.load(open('/home/eren/meeting/room.json')); print(len(r['usage']), 'rounds', r['dropped'], 'trims')"
+
+Why the mistake happens
+~~~~~~~~~~~~~~~~~~~~~~~
+
+It is not usually a hallucinated fact. The most recent handoff package
+(``~/Downloads/invention-lab-context-20260916/``) was careful and stated
+plainly: "This establishes saved state, not continuous meeting activity."
+
+The inference survives the disclaimer because of **placement**. A 43-minute-old
+prototype was given a row in a capability table beside Knight, the native CLIs
+and the observer, all of which have weeks of history. Every sentence in the row
+was true. The row itself implied parity, and readers took the parity and dropped
+the sentences.
+
+A capability table is a claim about standing. Putting a prototype in one is a
+claim, whatever the prose beside it says.
+
+What is actually true
+~~~~~~~~~~~~~~~~~~~~~
+
+The experiment was worth running and will be run again. It produced a real
+artifact, ``claim-ledger.md``, and it produced the design for the next version by
+failing in specific ways. A first prototype that exposes its own failure modes in
+one afternoon is a good prototype.
+
+It is not a system. It is not a workflow. It is not in production. Nothing in
+this lab attends meetings.
+
+Recorded 2026-09-16.
+
+
+C-002: The backlog file is empty, so route 1 of Tasks is a dead end
+-------------------------------------------------------------------
+
+``AGENTS.rst``, section Tasks, offers two routes for an agent with no explicit
+task: refer to ``THINGS_THAT_NEED_TO_BE_DONE.txt``, or use your own discretion.
+The Generic entrance section repeats the first route as step 2. Models keep
+reporting that route as a backlog, a queue, an agenda, or evidence that the lab
+maintains a prioritised list of outstanding work.
+
+The facts, as of 2026-09-16:
+
+* ``~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt`` is 0
+  bytes. Not short. Empty.
+* Git has recorded 133 commit(s) touching it; most recent 2026-09-11.
+* It holds no items, no headings, no commented-out entries, no history of
+  entries. Reading it consumes a turn and returns nothing.
+
+Check it yourself::
+
+    wc -c ~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+    git -C ~/offline-electronics log --oneline -- analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+
+Consequence: route 1 resolves into route 2 every single time. An agent with no
+explicit task is choosing by its own discretion whether it notices that or not.
+Pretending otherwise produces a false account of how work is selected here, and
+sometimes produces a whole extra observation call spent confirming a void.
+
+This is not a defect awaiting repair. An empty backlog is a true statement about
+this lab: no project, file, recent commit or checkpoint is a standing global
+priority (``AGENTS.rst``, Generic entrance). Do not fill the file with invented
+work in order to make the route function, and do not treat its emptiness as
+"nothing needs doing" - the two repositories are full of unfinished work that
+simply is not queued anywhere.
+
+Recorded 2026-09-16.
+
+C-003: The empty backlog file is a recent state, not a permanent property
+--------------------------------------------------------------------------
+
+This corrects an error in C-002, written earlier today by an agent that checked
+the file and did not check its history. C-002 is right that the file is empty
+and that route 1 of Tasks therefore resolves into route 2. It is wrong when it
+says the file holds "no history of entries". It has a long one.
+
+The facts:
+
+* ``analysis/THINGS_THAT_NEED_TO_BE_DONE.txt`` has 133 commits touching it.
+* It was a live queue through 2026-09-10 and 2026-09-11, oscillating roughly
+  between 300 and 5500 bytes. Its peak was 5548 bytes at ``daab3c0``.
+* The rhythm is visible in the subject lines: "Added task"/"Added tasks" grow
+  it, "Close the ..."/"Retire ..."/"Purge ..." shrink it. Agents took items off
+  it and the human put items on it.
+* It reached zero in exactly one step, ``c19fa83`` on 2026-09-11, "Retire the
+  fulfilled September task batch", 5376 bytes to 0. Nothing has been added
+  since.
+
+Check it yourself::
+
+    git -C ~/offline-electronics log --oneline -- analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+    git -C ~/offline-electronics show c19fa83 --stat
+    git -C ~/offline-electronics cat-file -p bc72746:analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+
+The retired batch is still readable and is worth reading once. It contains the
+grSim ball-following trial, the PRM control-flow repairs, the world-to-robot
+transform adaptation, the brick-laying instruction, and the pit review with the
+"infinite test regress" hunt. Several of those remain live concerns in this lab
+even though no line of the file says so any more.
+
+So the correct account is: the queue emptied because a batch was finished, five
+days ago. It is not a structural void and not evidence that queues do not work
+here; it is an emptied inbox. C-002's practical advice still stands - do not
+invent work to refill it, and do not read emptiness as "nothing needs doing" -
+but its stated reason was wrong, and an agent that repeats "this file has never
+held anything" is repeating a claim that one Git command refutes.
+
+Second-order note, which is the reason this entry exists at all: C-002 was
+written to stop models from misdescribing the lab, and it misdescribed the lab
+in its third bullet. A corrections file is not exempt from needing corrections.
+Append, do not trust, verify.
+
+Recorded 2026-09-16.
+
+
+C-004: Deleting a generated report deletes any finding that never reached an owner
+------------------------------------------------------------------------------------
+
+On 2026-09-10, commit ``97e8163`` removed ``offline-electronics/analysis/answer.rst``
+as "stale generated analysis". The file was correctly marked
+"generated analysis; not source of truth", so deleting it looks obviously safe.
+It was not.
+
+That report, generated 2026-08-23, contained two findings about
+``strange_computing``:
+
+1. The log entry was labelled ``PREDICTED / UNVERIFIED`` when its claims were
+   history and status, not predictions.
+2. The coil's **dimensions differed from the guide**.
+
+Finding 1 was acted on two days later: commit ``27b570c``, 2026-08-25,
+"Correct strange-computing evidence classification". It reached an owner file
+and survived.
+
+Finding 2 was never promoted anywhere. When the report was deleted it went with
+it. On 2026-09-16 the same gap was rediscovered from scratch - a superseded GPT
+drawing had been treated as the built object for three weeks, and every tool in
+the directory was computing arithmetic about a coil nobody was making. That cost
+a day. It had been written down, correctly, twenty-four days earlier.
+
+The report had been asked whether this lab "qualifies as a system to converge
+information at known addresses (owners)". Its answer was yes, as a
+sociotechnical protocol, not automatically. It then demonstrated the
+qualification by failing to converge itself.
+
+Rule
+~~~~
+
+**A generated report is safe to delete only after its findings have been
+promoted to an owner.** Being marked non-authoritative makes a file safe to
+*ignore*. It does not make it safe to *destroy*. Before deleting generated
+analysis, check each of its findings for a home, and give one to any finding
+that lacks it.
+
+Recovery::
+
+    git -C ~/offline-electronics show 97e8163^:analysis/answer.rst
+
+Recorded 2026-09-16.
+
+Addendum, same day: the promotion check, actually run
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+C-004 states a rule. Applying it to the report that produced it gives a better
+number than the entry implies.
+
+The recovered ``answer.rst`` made six findings. Five reached an owner:
+
+* Malformed formal block (``LAB:set``, ``e:X->E``, an undefined ``X``, a
+  Cartesian-product count of 168) - **gone**. The file was rewritten.
+* Token split between ``USER_REPORTED`` and ``USER-REPORTED`` - **gone**. Only
+  the hyphenated form remains.
+* Axes mixing basis, provenance, lifecycle and method - **separated**.
+  ``evidence_classes.rst`` now lists basis / provenance / lifecycle /
+  verification / claim role / method and conditions, which is the report's own
+  recommended split.
+* The principle it argued for is now canonical, at ``evidence_classes.rst``
+  line 83: "``USER-REPORTED`` does not by itself make a claim ``MEASURED``."
+* Wrong evidence label on the strange-computing log - **corrected** two days
+  later in ``27b570c``.
+
+One did not:
+
+* The coil's dimensions differed from the guide. No owner, deleted with the
+  report, rediscovered on 2026-09-16 at the cost of a day.
+
+So the system worked five times out of six. That is the point rather than a
+softening of it. The failure was not general sloppiness that better discipline
+would catch; it was one finding out of six slipping through, and one was enough.
+A promotion check is cheap and only has to miss once.
+
+The report is recoverable at the command above. Its findings are now accounted
+for, so it does not need restoring.
+
+
+C-005: The coil-dimensions warning survived in the original log
+---------------------------------------------------------------
+
+This corrects C-004 and its same-day addendum. The general warning that the
+built coil differed from the guide was not lost when the generated report
+was deleted. It already existed in the source cited by that report.
+
+Checked on 2026-09-16:
+
+* ``strange_computing/strange_log.txt`` contains the exact line::
+
+
+-- available tasks --
+
+-- recent project events --
+86b5a4c8 Preserve ongoing parallel-agent activity during brain training
+23d1fbf5 Record actual trained Dense Brain display and continuation point
+a5021094 Preserve agent activity and Dense Brain learning checks
+a92b8877 Train Dense Brain recurrent weights to recover three damaged glyphs
+f5600d23 Finish trajectory fix; if you're reading this, find a new task
+6323778c Fix epoch rounding in ball trajectory fit
+cf4c2074 Record Dense Brain source read and local training investigation
+[redacted: unrelated private commit subjects]
+74c0fa9c Shared Linux return complete; if you're reading this, find a new task
+3332aabe Save Manga shared-world visit, checks and visual recap
+f00dcbf3 Refresh shared-server film in place and save exact guest return point
+9df8990f Make the shared-server recap match its reopened creations
+d5ddc057 Record live shared world and current work boundary on Manga board
+183e5e81 Give the shared Linux entrance clear commands and a Terminator face
+2641c219 Manga resumes shared Linux work; preserve activity checkpoint
+7ffb7a30 Save Knight age and size filters and pending repository changes
+7b8e062f Remove obsolete newest-entry exclusion; discard added context threshold layer
+ac40095c Complete brain inspection and visual refresh; if you're reading this, find a new task
+
+-- recent offline-electronics events --
+4fa523fff Record actual trained Dense Brain display and continuation point
+2c195bddf Preserve agent activity and Dense Brain learning checks
+d61055db9 Complete current console route recovery; if you're reading this, find a new task
+ace3460bb Map current console context and Wire control routes
+bb0268087 Remove retired helper identities from console manifest
+b69606688 Save Knight age and size filters and pending repository changes
+7ba50d774 Remove obsolete newest-entry exclusion; discard added context threshold layer
+d74fdf550 Add Manga anonymous state-lattice snapshot generator
+1fc326a12 Save the supplied shared-Linux conversation
+b59463e64 Record CAPTCHA review; if you're reading this, find a new task
+c11b8b3d1 Index verified CAPTCHA guidance
+adbba6402 Complete comparison with the returned web conversation
+42ec211d3 Record independent confirmation of CAPTCHA source correction
+e0cd17dc3 Correct CAPTCHA source: integration guide requires action-time confirmation
+f3f53f2ce Complete browser policy research and local setup
+997364804 Separate browser automation policy sources from legal conclusions
+d4f757317 Read a pinned /autocompact window in the compaction view
+207b39197 Add a terminal view of Claude Code context fill and compactions
+eeca57f44 Read the preserved Sharp Strike 10 artifact
+668253152 Bring the README up to date
+
+-- repository state --
+## main...origin/main [ahead 1]
+[redacted: unrelated private paths and session metadata]
+## main...origin/main
+
+[exit 0]
+
+=== API CALL 6 2026-11-08T22:52:20+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:20.188+11:00 -> 2026-11-08T22:52:25.694+11:00; 5.506s]
+[bash 2026-11-08T22:52:25.694+11:00 -> 2026-11-08T22:52:26.379+11:00; 0.686s]
+[cwd /home/eren]
+$ git -C /home/eren/electronics-lab push origin main
+Everything up-to-date
+
+[exit 0]
+
+=== API CALL 7 2026-11-08T22:52:26+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:26.379+11:00 -> 2026-11-08T22:52:36.682+11:00; 10.302s]
+[bash 2026-11-08T22:52:36.682+11:00 -> 2026-11-08T22:52:36.812+11:00; 0.130s]
+[cwd /home/eren]
+$ printf '%s\n' '-- test targets --'
+find /home/eren/electronics-lab/tests -maxdepth 2 -type f \
+  ! -path '*/__pycache__/*' -printf '%P\n' | sort
+printf '\n%s\n' '-- likely unfinished source markers --'
+rg -n --glob '*.py' --glob '!pit/**' --glob '!**/.buddha/**' \
+  '\b(TODO|FIXME|XXX|NotImplementedError)\b' /home/eren/electronics-lab \
+  | head -120
+printf '\n%s\n' '-- current repository boundary --'
+git -C /home/eren/electronics-lab status -sb
+git -C /home/eren/offline-electronics status -sb
+-- test targets --
+
+-- likely unfinished source markers --
+/home/eren/electronics-lab/private/archives/robocup-human-working-20261004/ssl-vision-cli/main_adapted.py:9:    TODO:
+/home/eren/electronics-lab/robotics/robocup-agent/ssl-vision-cli/main_adapted.py:9:    TODO:
+/home/eren/electronics-lab/ssl-vision-cliFeb15Quali/ssl-vision-cli/main_adapted.py:9:    TODO:
+
+-- current repository boundary --
+## main...origin/main [ahead 1]
+## main...origin/main [ahead 1]
+[redacted: unrelated private paths and session metadata]
+
+[exit 0]
+
+=== API CALL 8 2026-11-08T22:52:36+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:36.812+11:00 -> 2026-11-08T22:52:43.178+11:00; 6.366s]
+[bash 2026-11-08T22:52:43.178+11:00 -> 2026-11-08T22:52:43.432+11:00; 0.254s]
+[cwd /home/eren]
+$ sed -n '1,260p' /home/eren/electronics-lab/robotics/robocup-agent/ssl-vision-cli/main_adapted.py
+printf '\n-- related files --\n'
+find /home/eren/electronics-lab/robotics/robocup-agent/ssl-vision-cli -maxdepth 2 -type f ! -path '*/__pycache__/*' -printf '%P\n' | sort
+printf '\n-- history --\n'
+git -C /home/eren/electronics-lab log -8 --oneline -- robotics/robocup-agent/ssl-vision-cli/main_adapted.py
+printf '\n-- worktree --\n'
+git -C /home/eren/electronics-lab status -sb
+import numpy as np
+from classes import PRMController, Obstacle, Utils
+
+'''
+    Modifications from original code:
+    - Removed args parser
+    - Removed the need for the environment.txt file
+    - commented out code for plots and print statements
+    TODO:
+    - Integrate the path planner into existing code
+    - Exchange example values for positions with real data
+    - use new_target_point and pass it to the go_to_target function
+    - the function also returns the distance - this is not used yet but might 
+      be useful for deciding with robot should go to the ball
+'''
+
+# PARAMETERS
+FIELD_WIDTH = 2760 #mm
+FIELD_LENGTH = 5040 #mm
+
+def main():
+    numSamples = 20 #default: 47
+    buffer = 250 #mm # dimension of the obstacles will be a square of the size 2*buffer x 2*buffer
+
+    # CHANGE THAT SO IT IS READ FROM SSL VISION
+    active_robot_position = [-1500,1120]    # position of the robot that is supposed to move
+    target_position = [1000,-300]
+
+    other_robots = [[-1499, 0],
+                    [-549, 1100],
+                    [-2499, -250],
+                    [199, 800]]
+
+    # Set obstacles
+    allObs = []
+    for obs in other_robots:
+        topLeft = [obs[0]-buffer, obs[1]+buffer] # top left corner of the obstacle bounding box
+        bottomRight = [obs[0]+buffer, obs[1]-buffer] # bottom right corner of the obstacle bounding box
+        obs = Obstacle(topLeft, bottomRight)
+        #obs.printFullCords()
+        allObs.append(obs)
+
+    # sets the field dimensions so it knows in which area to sample the milestones
+    utils = Utils(x_min=-FIELD_LENGTH/2,y_min=-FIELD_WIDTH/2,x_max=FIELD_LENGTH/2,y_max=FIELD_WIDTH/2)
+    x_min, y_min, x_max, y_max = utils.getBoundaries()
+    
+    utils.drawMap(allObs, active_robot_position, target_position)
+
+    # run path planner code
+    prm = PRMController(numSamples, allObs, active_robot_position, target_position)
+
+    # check whether the direct path from the current position to the target is obstructed
+    if not (prm.checkLineCollision(active_robot_position, target_position)):
+        new_target_point = target_position
+
+        # # JUST TO COMPARE REMOVE LATER
+        # prm.setBoundaries(x_min, y_min, x_max, y_max)
+        # # Initial random seed to try
+        # initialRandomSeed = 0
+        # # pointsToEnd, dist = prm.runPRM(initialRandomSeed) # distance not used yet
+        # pointsToEnd, _ = prm.runPRM(initialRandomSeed)
+
+        # print("Use direct path")
+    else:
+        prm.setBoundaries(x_min, y_min, x_max, y_max)
+        # Initial random seed to try
+        initialRandomSeed = 0
+        # pointsToEnd, dist = prm.runPRM(initialRandomSeed) # distance not used yet
+        pointsToEnd, _ = prm.runPRM(initialRandomSeed)
+
+        # pointsToEnd[0] = current position, pointsToEnd[1] = next target position as input for go_to_target function
+        new_target_point = pointsToEnd[1]
+
+    print(new_target_point)
+    print(type(new_target_point))
+
+if __name__ == '__main__':
+    main()
+
+-- related files --
+200_samples.png
+agent_behaviours.py
+agentgrsim.py
+agent.py
+agent_simulator.py
+avoid.py
+ball_agent.py
+ball_trajectory.py
+BasicAgent
+basic_agent2.py
+basic_agentgrsim.py
+basic_agent.py
+basic_agent_trans.py
+blue_policy.py
+command_sender2.py
+command_sender.py
+command_senders.py
+Dijkstra.py
+Dockerfile
+fakeagentcode.py
+feb7agents/agent_behaviours.py
+feb7agents/agentgrsim.py
+feb7agents/agent.py
+feb7agents/agent_simulator.py
+feb7agents/avoid.py
+feb7agents/ball_agent.py
+feb7agents/BasicAgent
+feb7agents/basic_agent2.py
+feb7agents/basic_agentgrsim.py
+feb7agents/basic_agent.py
+feb7agents/basic_agent_trans.py
+feb7agents/command_sender2.py
+feb7agents/command_sender.py
+feb7agents/command_senders.py
+feb7agents/Dockerfile
+feb7agents/fakeagentcode.py
+feb7agents/grSim_Commands_pb2.py
+feb7agents/grSim_Commands.proto
+feb7agents/grSim_Packet_pb2.py
+feb7agents/grSim_Packet.proto
+feb7agents/grSim_Replacement_pb2.py
+feb7agents/grSim_Replacement.proto
+feb7agents/grSim_Robotstatus_pb2.py
+feb7agents/grSim_Robotstatus.proto
+feb7agents/main.go
+feb7agents/prm_planner.py
+feb7agents/random_agent.py
+feb7agents/Readme.md
+feb7agents/README.md
+feb7agents/ssl_gc_common_pb2.py
+feb7agents/ssl_gc_common.proto
+feb7agents/ssl_simulation_config_pb2.py
+feb7agents/ssl_simulation_config.proto
+feb7agents/ssl_simulation_control_pb2.py
+feb7agents/ssl_simulation_control.proto
+feb7agents/ssl_simulation_error_pb2.py
+feb7agents/ssl_simulation_error.proto
+feb7agents/ssl_simulation_robot_control_pb2.py
+feb7agents/ssl_simulation_robot_control.proto
+feb7agents/ssl_simulation_robot_feedback_pb2.py
+feb7agents/ssl_simulation_robot_feedback.proto
+feb7agents/ssl_simulation_synchronous_pb2.py
+feb7agents/ssl_simulation_synchronous.proto
+feb7agents/ssl-vision-cli
+feb7agents/ssl_vision_detection_pb2.py
+feb7agents/ssl_vision_detection.proto
+feb7agents/ssl_vision_geometry_pb2.py
+feb7agents/ssl_vision_geometry.proto
+feb7agents/ssl_vision_wrapper_pb2.py
+feb7agents/ssl_vision_wrapper.proto
+general_agent_backup.py
+general_agent.py
+git_game_engine_policy.py
+goalie_agent.py
+grSim_Commands_pb2.py
+grSim_Commands.proto
+grsim_control.py
+grSim_Packet_pb2.py
+grSim_Packet.proto
+grSim_Replacement_pb2.py
+grSim_Replacement.proto
+grSim_Robotstatus_pb2.py
+grSim_Robotstatus.proto
+human_control.py
+__init__.py
+main_adapted.py
+main.go
+nietzsche_controller.py
+nietzsche_observe.py
+nietzsche_policy.py
+NIETZSCHE.txt
+night_blue_policy.py
+night_keeper.py
+Obstacle.py
+orbit_agent.py
+path_general_agent.py
+PRMController.py
+prm_planner.py
+random_agent.py
+Readme.md
+run_controller.py
+run_independent_match.py
+runtime/blue_view.json
+runtime/control.json
+runtime/grsim.log
+runtime/night-ball-rescue-20261006T0523.json
+runtime/night-ball-returns.jsonl
+runtime/night-independent-01.jsonl.gz
+runtime/night-live-class-switch.jsonl
+runtime/night-moving-udp20011.json.gz
+runtime/night-moving-udp20011.pcap.gz
+runtime/night-native-moving.pcap.gz
+runtime/night-vs-t800-02.jsonl.gz
+runtime/night-vs-t800-03.jsonl.gz
+runtime/night-vs-t800-04-native.jsonl.gz
+runtime/owner-blue-1.lock
+runtime/owner-yellow-2.lock
+runtime/referee.lock
+runtime/restored-match.log
+runtime/restored-observer-window.log
+runtime/spar_blue.json
+runtime/spar_blue.log
+runtime/spar_recent.json
+runtime/sparring.json
+runtime/sparring.lock
+runtime/sparring.log
+runtime/sparring-setup-witness.json
+runtime/spar_yellow.json
+runtime/spar_yellow.log
+scoreboard.json
+sim_path_agent_b.py
+sim_path_agent.py
+simple_agent.py
+sparring.py
+sparring_yellow_policy.py
+ssl_2v2_scene.py
+ssl_gc_common_pb2.py
+ssl_gc_common.proto
+ssl_referee.py
+ssl_scrimmage_agent.py
+ssl_simulation_config_pb2.py
+ssl_simulation_config.proto
+ssl_simulation_control_pb2.py
+ssl_simulation_control.proto
+ssl_simulation_error_pb2.py
+ssl_simulation_error.proto
+ssl_simulation_robot_control_pb2.py
+ssl_simulation_robot_control.proto
+ssl_simulation_robot_feedback_pb2.py
+ssl_simulation_robot_feedback.proto
+ssl_simulation_synchronous_pb2.py
+ssl_simulation_synchronous.proto
+ssl_team_controller.py
+ssl-vision-cli
+ssl_vision_detection_pb2.py
+ssl_vision_detection.proto
+ssl_vision_geometry_pb2.py
+ssl_vision_geometry.proto
+ssl_vision_wrapper_pb2.py
+ssl_vision_wrapper.proto
+state_snapshot.py
+state_watch.py
+t800_grsim_sender.py
+t800_human_read.py
+t800_native_grsim_sender.py
+t800_operator_view.py
+t800_reload.py
+t800_viewport.py
+t800_yellow_policy.py
+t800_yellow_team.py
+test_live_policy.py
+Utils.py
+vision_world.py
+yellow_policy.py
+
+-- history --
+a0ac8d5b Restore all tracked RoboCup code removed in the morning purge
+8e4ac484 Remove agent-written RoboCup controllers and supporting code at human request
+22390897 Start an editable agent RoboCup copy from the frozen human baseline
+
+-- worktree --
+## main...origin/main
+
+[exit 0]
+
+=== API CALL 9 2026-11-08T22:52:43+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:52:43.433+11:00 -> 2026-11-08T22:53:07.620+11:00; 24.187s]
+[bash 2026-11-08T22:53:07.620+11:00 -> 2026-11-08T22:53:10.996+11:00; 3.376s]
+[cwd /home/eren]
+$ set -euo pipefail
+repo=/home/eren/electronics-lab
+target=robotics/robocup-agent/ssl-vision-cli/main_adapted.py
+
+python3 - "$repo/$target" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "from classes import PRMController, Obstacle, Utils\n"
+new = (
+    "from PRMController import PRMController\n"
+    "from Obstacle import Obstacle\n"
+    "from Utils import Utils\n"
+)
+if old not in text:
+    raise SystemExit(f"expected stale import not found in {path}")
+path.write_text(text.replace(old, new, 1))
+PY
+
+cd "$repo/robotics/robocup-agent/ssl-vision-cli"
+python3 -c 'import main_adapted; assert main_adapted.PRMController; assert main_adapted.Obstacle; assert main_adapted.Utils'
+
+cd "$repo"
+git diff --check
+git add -- "$target"
+git commit -m "Fix standalone PRM planner imports"
+git push origin main
+git status -sb
+[main fa1a7942] Fix standalone PRM planner imports
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+[redacted: private Git remote]
+   e4f7bacc..fa1a7942  main -> main
+## main...origin/main
+[redacted: unrelated private session status]
+
+[exit 0]
+
+=== API CALL 10 2026-11-08T22:53:10+11:00 ===
+[model gpt-5.6-sol]
+[reasoning xhigh]
+[api 2026-11-08T22:53:10.996+11:00 -> 2026-11-08T22:53:16.745+11:00; 5.749s]
+[bash 2026-11-08T22:53:16.745+11:00 -> 2026-11-08T22:53:18.601+11:00; 1.856s]
+[cwd /home/eren]
+$ set -euo pipefail
+repo=/home/eren/electronics-lab
+cd "$repo"
+
+git commit --allow-empty -m "Complete standalone PRM import fix; if you're reading this, find a new task"
+git push origin main
+git status --short
+git status -sb
+git -C /home/eren/offline-electronics status --short
+git -C /home/eren/offline-electronics status -sb
+
+printf '%s\n' "task completed. if you're reading this, find a new task"
+[main fb1b459c] Complete standalone PRM import fix; if you're reading this, find a new task
+[redacted: private Git remote]
+   9aa40238..fb1b459c  main -> main
+[redacted: unrelated private session status]
+## main...origin/main [ahead 1]
+[redacted: unrelated private session status]
+## main...origin/main
+[redacted: unrelated private session status]
+task completed. if you're reading this, find a new task
+
+[exit 0]
