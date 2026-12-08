@@ -100,9 +100,10 @@ OLDER -> NEWER, left to right then down; one mark per saved entry, not bytes or 
   2412..2475    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
   2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 ```
+```text
 notice: the recent stretch of memory at the bottom is switched on. as you go backward in time, 
 the entries become sparse with lighter spread. these entries can be rapidly cycled between calls.   
-
+```
 
 
 ==============================================================================================================
