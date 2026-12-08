@@ -116,7 +116,7 @@ grSim · independent controllers · controller edits during play · agent-to-age
 
 ## logs
 
-[full terminal logs](docs/short-runs.md) · [install knight](#install-once)
+[agent.py logs](docs/short-runs.md) · [install knight](#install-once)
 
 ## Install once
 

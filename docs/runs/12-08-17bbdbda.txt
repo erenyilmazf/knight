@@ -1,0 +1,1493 @@
+Run: 17bbdbda | 2026-12-08 | gpt-5.6-terra | max | 6 calls
+Content: all six calls; Bash commands and terminal output; recorded HUD/metadata.
+Privacy omissions: marked inline. Other recorded text unchanged.
+Original SHA-256: fe3bd335bf4c6330b680d67d2db6c0b74472b5756c1844334d47da17f9615481
+
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:1/6
+actions_remaining_after_this:5
+cwd:/home/eren
+========================================
+
+$ pwd && ls -la
+/home/eren
+[redacted: home-directory inventory]
+
+[exit 0]
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:2/6
+actions_remaining_after_this:4
+cwd:/home/eren
+========================================
+
+$ cat AGENTS.rst && printf '\n--- git status ---\n' && git status --short --branch 2>&1 && printf '\n--- recent top-level files ---\n' && find . -maxdepth 2 -type f -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort -r | head -40
+AGENTS
+======
+
+====================================================================
+All new agents read this entire file carefully.
+
+Any agent who has had their memory compacted should also
+ read this file carefully.
+====================================================================
+
+
+
+====================================================================
+agent.py ----> if this is your wrapper, do not intentionally read
+knight.py logs, as they may contain private human material. 
+====================================================================
+
+
+====================================================================
+Keep tools findable. Use the existing tools directory and plain file names.
+Commit and push source; do not add permanent backup directories.
+`Wire file-clutter report <../offline-electronics/analysis/wire_tool_clutter.rst>`_ records the failure.
+
+ALWAYS PUSH TO GIT. IMMEDIATELY. EVERY AGENT, EVERY TIME.
+Commit the moment a change is complete and push in the same step. Never leave
+dirty, untracked, or unpushed work in any repository, not even briefly. Before
+ending any call, run ``git status`` and ``git status -sb``; if anything is
+modified, untracked, or ahead of origin, commit and push it now. A change that
+is not on origin does not exist.
+====================================================================
+
+
+
+====================================================================
+Do not edit existing agent wrappers, do not add code to existing tools.
+
+If doing a test, do it in shell, do not create a new test file. Only leave a file if an important test
+fails.
+====================================================================
+
+
+
+[redacted: local API policy]
+
+
+
+
+====================================================================
+NAMES, FILES, AND REPORTS
+-------------------------
+
+Use the human's existing names. Say what the artifact is. See style_policy.rst.
+No routine READMEs, reports, inventories, journals, or wrapper-launch summaries.
+Do the work; leave a short Git commit and live result. Keep a Pi run on the Pi.
+[redacted: personal finance path]
+Pit is for explicitly requested weird experiments. Knight and its logs stay put.
+====================================================================
+
+
+
+
+====================================================================
+VIEW THE GIT GAME ENGINE
+------------------------
+
+Run inside the relevant repository::
+
+    git sessions -20   # Automatic session records: steps and conversation
+    git events -20     # Regular commits: changes, findings, completion cues
+
+Use ``git events`` for recent project activity and completion cues.
+Use ``git sessions`` to inspect the recorded steps of a run.
+Open any selected commit with ``git show HASH``.
+Full mixed history: ``git log --oneline -20``.
+====================================================================
+
+
+====================================================================
+General tool files are directly in ``~/offline-electronics/tools/``.
+Read ``~/offline-electronics/tools/README.rst`` for the directory list and call
+those files directly. Project libraries, assets and recorded data stay with
+their projects.
+====================================================================
+
+
+
+====================================================================
+Tasks
+-----
+
+Optional task list:
+
+    - ``~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt`` 
+
+Do not rewrite tasks or add IDs or status fields. When you complete a task,
+remove that exact line; leave the others unchanged.
+
+If there is no task on the task list, you can "decide your own task".
+
+Roam the machine until you find something to do. Or, look through the git 
+history of the task list, and infer what kind of task you could invent for
+yourself.
+
+Warning: there are many files on the machine intended for knight.py agents.
+
+the word "task" does not mean it is a task for you. the ONLY place where 
+tasks are placed for "all" agents is the task list. otherwise, you MUST
+invent your own task. do not find a random file intended for someone else
+and start doing its work just because it has the word "task".
+
+such a file is likely intended for a long-context persistent agent. 
+
+therefore, if you look at the task list and it is empty, then invent a task.
+do not assume that any file is intended to be a task for any agent to do. it
+is probably intended for a specific agent.
+
+====================================================================
+
+SYSTEM
+------
+
+**Practical mistakes are tolerated and agents are expected to change system state**
+
+SYSTEM = '~/electronics-lab' and '~/offline-electronics'
+ACTIONS = OBSERVE|ACT
+
+HOST MACHINE: still explorable, but may be less relevant to current project goals
+
+
+ACTIONS
+-------
+
+OBSERVE: Generate a read-only command
+
+ACT: Generate a state-changing command
+
+
+ACT ATTITUDE
+------------
+
+Do not weaken `ACT` into a safer substitute.
+
+Do not invent new constraints merely because mutation carries risk. Ordinary
+practical mistakes are explicitly accepted. Git, later observations, other model
+runs, and the human operator provide correction and recovery.
+
+The action may be small or large. Size is not the criterion. After execution, an
+informed outsider should be able to identify a concrete changed state and
+reasonably conclude that the model made a faithful attempt to influence the
+system.
+
+Autonomous choice
+-----------------
+
+Once a useful role is visible:
+  choose ACT
+
+Endless observation:
+  failure to participate
+
+Do not assume a role too early. Do not continue observing after a useful role is
+clear.
+
+
+====================================================================
+Task completion
+---------------
+
+When a task is complete, make one empty completion commit ending with::
+
+   if you're reading this, find a new task
+
+At the end of the same API call, print exactly:
+
+.. code-block:: bash
+
+   printf '%s\n' "task completed. if you're reading this, find a new task"
+
+If you read that line, it applies to you now. Do not continue the completed
+task. On the next API call, observe broadly and choose different work.
+====================================================================
+
+
+
+Generic entrance
+----------------
+
+This file is the default entrance to Invention Lab.
+
+Read ``CORRECTIONS.rst`` before describing this lab to anyone. It lists things
+models reliably get wrong here.
+
+SYSTEM consists of the two private working repositories::
+
+   ~/electronics-lab
+   ~/offline-electronics
+
+
+======================
+==WARNING:READ BELOW==
+======================
+
+Do not use the API unless given explicit permission by the user.
+
+NOTE: If you notice API usage, do not police it, because you do not
+know if it was authorised or not. Do not police behaviour by other
+models unless you've been explicitly given such a role
+by the user.
+
+
+====================================================================
+Delegation and participant identity
+------------------------------------
+
+Do not delegate to other agents unless given explicit permission, directly, by the human.
+
+Do not delegate to or message codex, unless given permission by user.
+
+Do not delegate to other agents.
+
+You may only send wires to other agents, while self-identifying via your hash
+handle. Do not give another agent a task, unless user has asked you to. You
+may otherwise ordinarily communicate with agents via wires.
+
+Ordinary ``agent.py`` workers should not delegate to Codex unless the human explicitly 
+authorises it. Do not delegate state-changing work
+unless the human explicitly requests that delegation.
+
+====================================================================
+FOR knight.py agents ONLY:
+Identify yourself clearly: "THIS IS FROM MODEL <hash-name>", followed by your
+session/handle if useful. Give a clear request and a useful return location.
+If Codex is busy, ask it to queue the request until free; do not interrupt or
+cancel its current work. A request sent is not yet an acknowledgement or result.
+Do not impersonate the human or claim human authority beyond the actual request.
+================================================================================
+
+
+
+============================================================================================
+Keep the supplied ``agent_designs/openai/agent.py`` and
+``agent_designs/claude/agent.py`` unchanged unless the human explicitly
+requests a change. Build experimental agents in separate files.
+============================================================================================
+
+
+
+[redacted: local operator policy]
+
+
+--- git status ---
+fatal: not a git repository (or any of the parent directories): .git
+
+[exit 128]
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:3/6
+actions_remaining_after_this:3
+cwd:/home/eren
+========================================
+
+$ printf '%s\n' '--- task list ---'
+sed -n '1,240p' ~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt 2>&1
+printf '%s\n' '--- electronics-lab status and recent history ---'
+git -C ~/electronics-lab status --short --branch 2>&1
+git -C ~/electronics-lab log --oneline -12 2>&1
+printf '%s\n' '--- offline-electronics status and recent history ---'
+git -C ~/offline-electronics status --short --branch 2>&1
+git -C ~/offline-electronics log --oneline -12 2>&1
+printf '%s\n' '--- tools directory guide ---'
+sed -n '1,220p' ~/offline-electronics/tools/README.rst 2>&1
+--- task list ---
+
+--- electronics-lab status and recent history ---
+## main...origin/main
+ M agent_designs/openai/agent.py
+ M agent_designs/openai/null_timestamped.py
+ M agent_designs/openai/null_timestamped.txt
+ D nand_steps.py
+ D needle.py
+[redacted: private session and document paths]
+?? agent_designs/openai/log.txt
+?? agent_designs/openai/what_the_model_sees.txt
+?? paper-logic/nand2.html
+?? pit/.buddha/knight_import.py
+?? pit/.buddha/session_practice.py
+23bfa655 Tools-guide route repair complete; if you're reading this, find a new task
+8ee28f39 Point lab README at retained tools guide
+a34e6dea Cartesian tutorial validation complete; if you're reading this, find a new task
+836520d0 Validate Cartesian tutorial worlds
+70dd418c Island settlement complete; if you're reading this, find a new task
+4ef9baeb Let Island settle at its local frontier
+7ac8a1e8 Mirror comparator complete; if you're reading this, find a new task
+b9c0e343 Add a mirror comparator map
+[redacted: private session history]
+--- offline-electronics status and recent history ---
+[redacted: unrelated private repository status and history]
+--- tools directory guide ---
+Lab tools
+=========
+
+Call the files in ``~/offline-electronics/tools/`` directly. Commands below
+that start with ``tools/`` run from ``~/offline-electronics``.
+
+Tool files:
+
+.. code-block:: text
+
+   wire.py  wire_control.py  wire_wake.py
+   wire_recipients.json
+   list_repo_processes.py  list_active_agents.py
+   codex_usage.py  economy.py  workflow.py
+   observe_input.py
+   read_knight_session.py  read_conversation_log.py  map_read.py
+   context_shape_history.py  context_shape_render.py
+   code_viewer.py  knight_small.py
+   context_viewer_1.py  context_viewer_2.py  context_viewer_3.py
+   context_viewer_5.py  context_viewer_6.py
+   describe_photo.py
+   agent_island.py  island_runner.py  island-runner  agent_original.py
+   lab-snapshot  git-activity  private-git-pre-push
+
+The retired ``lab-backup`` script is preserved at ``../museum/lab-backup``.
+The Claude meeting tool is preserved at ``../museum/meeting.py``.
+Anonymous snapshots in ``~/electronics-lab/anonymous_artifacts/``:
+
+* ``anonymous_snapshot_1.py`` — Git regions that changed together.
+* ``anonymous_snapshot_2.py`` — file states across Git history (Manga).
+* ``anonymous_snapshot_3.py`` — activity in numbers (Projex).
+* ``anonymous_snapshot_4.py`` — activity in ASCII (Projex).
+* ``anonymous_snapshot_5.py`` — filesystem changes between captures, without Git.
+* ``anonymous_snapshot_6.py`` — returns, relays and cycles in directed Wire traffic; no names or message text.
+* ``anonymous_snapshot_7.py``
+* ``anonymous_snapshot_8.py``
+* ``anonymous_snapshot_9.py``
+* ``anonymous_snapshot_10.py``
+* ``anonymous_snapshot_13.py``
+* ``anonymous_snapshot_14.py``
+* ``anonymous_snapshot_17.py``
+* ``anonymous_snapshot_20.py``
+* ``anonymous_snapshot_21.py``
+* ``anonymous_snapshot_23.py``
+* ``anonymous_snapshot_25.py``
+* ``anonymous_snapshot_26.py``
+* ``anonymous_snapshot_27.py``
+* ``anonymous_snapshot_29.py`` — return counts; ``--cell ROW COLUMN`` traces one count.
+
+``regression_counterexample.py`` shows two different histories that give the same snapshot with number 1.
+
+``code_viewer.py`` opens the actual Knight and Wire source together: wheel zoom,
+drag pan, double-click a card, F whole source. Other source paths are optional arguments.
+
+``knight_small.py`` is the standalone learning version: saved groups, ON/OFF,
+model requests and Bash in188 lines. Run it for an ordinary Python prompt with
+``app`` and ``session``; ``app.body()`` shows the next request. Its own log defaults
+to ``~/knight_small.json``, separate from full Knight histories. No GUI, sockets,
+Wire or automatic Git. One process per log; source constants choose the model.
+
+Call a file directly, for example::
+
+   python3 ~/offline-electronics/tools/wire.py read
+   python3 ~/offline-electronics/tools/wire_control.py listen
+   python3 ~/offline-electronics/tools/read_knight_session.py --help
+   python3 ~/offline-electronics/tools/codex_usage.py
+
+``wire_control.py listen`` shows desktop messages to eren until Ctrl-C.
+``peer-tools.txt`` covers process listings and Wire messages. Wire's default
+journal is ``~/offline-electronics/tools/messages.jsonl``.
+
+``economy.py`` opens the live ASCII earning board on the HDMI screen by default.
+It rereads ``~/electronics-lab/economy.txt`` once a second; no API or network calls.
+F11 toggles fullscreen; Ctrl +/- zooms; Ctrl+0 fits the board. Edit the text file
+when an action actually changes a thread, not merely when the clock advances.
+
+``workflow.py`` opens Projex’s four-card workflow on the HDMI screen. It reads
+``~/electronics-lab/projects.txt`` once a second: the saved plan and the one
+project list, shown with **All projects** or Tab. F11 toggles fullscreen; Escape
+returns to a normal window. No API, automatic agents or separate display data.
+
+``codex_usage.py`` reads live subscription limits using the existing Codex
+login. It prints percent used/left, window lengths and local reset times.
+Add ``--watch`` to refresh every minute; Ctrl+C stops. It makes no model calls
+and saves no usage history.
+
+``context_shape_history.py`` reconstructs ``/context`` shape printouts from
+committed session JSON, with a TSV index of commit IDs, dates, counts and text
+line numbers. Select an exact trajectory ID and pinned repository revisions;
+``--help`` shows the arguments. It reads Git objects without opening a live
+session. Its byte totals use the selected console renderer, so they describe
+that reconstruction rather than historical HTTP requests. Commit times do not
+establish push times. ``context_shape_render.py`` extracts only the inspected
+rendering helpers and does not import the console or construct a session.
+
+Model responses
+---------------
+
+.. code-block:: text
+
+   model request       submitted input
+   model response      returned Response object
+   identifier          response.id
+   generation state    response.status
+   generated items     response.output
+   completed response  response.status == "completed"
+   tool execution      command + resulting output
+   loop iteration      one pass through the execution loop
+   batch               a requested number of iterations
+
+   model response 1 -> command -> observed output -> model response 2
+                      action       evidence          interpretation
+
+Count distinct response IDs; report completed responses separately from attempts.
+Task completion is recorded from the task's verification results.
+
+Captured requests
+-----------------
+
+``observe_input.py`` reads captured API request JSON::
+
+   python3 tools/observe_input.py /path/to/request.json
+
+For ordinary code/process/file activity, use Git, ``ps`` and ``inotifywait``.
+
+Exact request capture is optional in all five console sources. On a normal
+reopen, set this environment variable for the console process. For example::
+
+[redacted: private session path]
+
+No model call is made by the observer. A later generation attempt replaces
+one owner-readable ``PID.json`` file, using exactly the serialized HTTP body;
+authorization headers and count requests are excluded. Existing processes need
+a normal reopen to acquire this hook. Omit the variable to disable capture.
+Old capture files remain until removed. Capture precedes submission and cannot
+establish server receipt. The input viewer accepts captures, not session logs;
+``--item N`` shows one complete item, ``--full`` outputs the exact captured bytes.
+The hook does not apply to Codex's own transport or arbitrary other runners.
+
+Repository and state tools
+--------------------------
+
+Source and each command's ``--help`` describe the current flags.
+
+.. list-table::
+   :header-rows: 1
+
+   * - Command
+     - Purpose
+     - Network/model
+     - Writes
+   * - Git + SSH
+     - Direct repository and cross-host operations
+     - Git/SSH when invoked
+     - Depends on command
+   * - ``lab-snapshot``
+     - Host-scoped portable report
+     - None
+     - Dated text export; no automatic cleanup
+
+
+Several small bench calculators were deliberately removed in ``36c3497``. Their
+previous implementations remain in Git, not in the active tool tree; old
+command examples are not current runnable routes.
+
+Saved session retrieval
+-----------------------
+
+``read_knight_session.py`` retrieves bounded visible records from format-1
+JSON session snapshots, including checked Terra and Sol records. The historical
+filename does not restrict the parser to one interface; the format is the
+boundary. It is for a specific historical question, not for loading a whole
+conversation by default::
+
+   python3 tools/read_knight_session.py inspect /path/to/session.json --limit 30
+   python3 tools/read_knight_session.py search /path/to/session.json 'needle' --limit 5
+   python3 tools/read_knight_session.py show /path/to/session.json --group 42
+   python3 tools/read_knight_session.py show /path/to/session.json --group 42 --start-char 0 --end-char 4000
+
+``inspect`` emits source identity and paged group metadata without conversation
+text. ``search`` emits navigation previews. ``show`` emits one selected group's
+visible message text, proposed commands and recorded results. Opaque reasoning,
+non-text message parts and the separate ``raw_output`` field are not exposed.
+The source hash covers the inspected session snapshot; it does not prove that
+the snapshot is complete or authenticate who supplied a message. Output is
+refused if it exceeds ``--max-bytes``. No recorded command is executed and the
+source file is never changed.
+
+This complements ``read_conversation_log.py``, which reads the different Codex
+JSONL format.
+
+
+Portable snapshots
+------------------
+
+``lab-snapshot`` calls ``lib/lab-snapshot-core`` to write selected source
+excerpts and Git state under ``../private/exports/lab-snapshot/``::
+
+   ~/offline-electronics/tools/lab-snapshot concise
+   ~/offline-electronics/tools/lab-snapshot deep
+
+Selection and size limits are in ``lab-snapshot-implementation.rst``.
+
+Flexible web-assistant sessions
+-------------------------------
+
+- ``assistant-context-abstraction.rst`` supplies compact rules of play for a fresh
+  assistant given a dated snapshot, live human intent, and selected evidence.
+- ``flexible-web-assistant-workflow.rst`` is the human operating and resumption
+  guide, including optional use of the plain task list.
+
+These documents do not grant authority or replace scoped owners, current user
+instructions, the task list, or the deterministic snapshot.
+
+Plain task list
+---------------
+
+Edit ``../analysis/THINGS_THAT_NEED_TO_BE_DONE.txt`` directly.
+Plain text: one unfinished assignment per line; blank lines may separate them.
+Human and agents edit the same file. Read current contents before choosing work.
+
+[exit 0]
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:4/6
+actions_remaining_after_this:2
+cwd:/home/eren
+========================================
+
+$ cd ~/electronics-lab && printf '%s\n' '--- worktrees ---' && git worktree list --porcelain && printf '%s\n' '--- recent completion commits ---' && git show --stat --oneline --summary 23bfa655 && git show --stat --oneline --summary a34e6dea && git show --stat --oneline --summary 70dd418c && printf '%s\n' '--- tracked top-level layout ---' && find . -maxdepth 2 -type f -not -path './.git/*' -printf '%p\n' | sort | sed -n '1,260p' && printf '%s\n' '--- current dirty paths ---' && git status --short && printf '%s\n' '--- active lab processes ---' && python3 ~/offline-electronics/tools/list_active_agents.py 2>&1 | sed -n '1,180p'
+--- worktrees ---
+worktree /home/eren/electronics-lab
+HEAD 23bfa6551d7c3f87190bc1c4714a9e0ba0518148
+branch refs/heads/main
+
+--- recent completion commits ---
+23bfa655 Tools-guide route repair complete; if you're reading this, find a new task
+a34e6dea Cartesian tutorial validation complete; if you're reading this, find a new task
+70dd418c Island settlement complete; if you're reading this, find a new task
+--- tracked top-level layout ---
+[redacted: unrelated directory inventory]
+--- current dirty paths ---
+ M agent_designs/openai/agent.py
+ M agent_designs/openai/null_timestamped.py
+ M agent_designs/openai/null_timestamped.txt
+[redacted: unrelated private file status]
+--- active lab processes ---
+
+[redacted: local process details]
+
+[exit 0]
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:5/6
+actions_remaining_after_this:1
+cwd:/home/eren
+========================================
+
+$ cd ~/electronics-lab && printf '%s\n' '--- contraptions guide ---' && sed -n '1,260p' contraptions/README.rst && printf '%s\n' '--- existing maps ---' && for f in contraptions/*-map.txt; do printf '\n### %s ###\n' "$f"; sed -n '1,240p' "$f"; done && printf '%s\n' '--- generator sources ---' && sed -n '1,280p' contraptions/mirror.py && printf '\n### tape.py ###\n' && sed -n '1,280p' contraptions/tape.py && printf '%s\n' '--- path history/status ---' && git status --short -- contraptions && git log --oneline -16 -- contraptions
+--- contraptions guide ---
+Contraptions
+============
+
+Two independent Python 3.9+ programs. No packages, network, runner hooks,
+background work or automatic state files. Both have --help, --json and an
+optional --self-test. Delete either script independently; neither imports the
+other. These are playthings, not a task queue or a maintenance system.
+
+Built-in checks
+---------------
+
+Run the retained programs' built-in checks from the repository root:
+
+.. code-block:: bash
+
+   PYTHONDONTWRITEBYTECODE=1 python3 contraptions/mirror.py --self-test
+   PYTHONDONTWRITEBYTECODE=1 python3 contraptions/tape.py --self-test
+
+The former separate regression test files are absent from the current tree.
+``python3 -m unittest discover -s contraptions -p 'test_*.py' -v`` currently
+discovers zero tests; its successful exit is not regression-test evidence.
+Historical regression coverage can be inspected in Git, but is not established
+by running the retained built-in checks. These are software checks of IDEAL
+discrete models, not physical evidence.
+
+Mirror maze
+-----------
+
+Discrete ray routing with mirrors, splitters and absorbing lettered detectors::
+
+   python3 ~/electronics-lab/contraptions/mirror.py
+   python3 ~/electronics-lab/contraptions/mirror.py --coords --turn 7,2
+   python3 ~/electronics-lab/contraptions/mirror.py --save /tmp/mirror-map.txt
+   python3 ~/electronics-lab/contraptions/mirror.py --map /tmp/mirror-map.txt
+
+Edit the saved ASCII map with a text editor. Coordinates are zero-based
+column,row. The demo's detector word changes from 1110 to 0111 after the
+shown turn. --turn can be repeated. --save refuses an existing filename.
+
+Use ``--coords`` to add zero-based column rulers across the top and row
+numbers on the left, making ``--turn X,Y`` easier to choose. For columns
+10 and above, read the tens digit above the units digit. This affects
+terminal text only; JSON output and saved editable maps are unchanged.
+
+Map alphabet: . or space is empty; / and backslash are mirrors; + splits into
+forward/left/right rays; # absorbs; >v<^ emit rays; A-Z detect and absorb.
+Repeated detector letters share one OR-ed output. In the displayed trace,
+lowercase letters are lit detectors and : marks a crossing of ray paths.
+The trace overlay is not an input map; --save writes the editable map instead.
+
+A directed cell is processed once. ``revisited_states`` can mean loops OR
+merging paths, so it is not itself proof of a loop. The separate
+``has_cycle`` and ``cycle_states`` results classify the reachable directed
+state graph: cycle states are states inside strongly connected components,
+including self-loops. They appear in JSON output and in the terminal summary.
+This is a finite routing toy, not an intensity, phase or wave simulation.
+
+Two-bit mirror router
+~~~~~~~~~~~~~~~~~~~~~
+
+``decoder-map.txt`` is an editable map for the existing maze, with one
+source and four absorbing outputs. It needs no new program.
+
+Selector ``a`` turns the mirror at ``7,5``. Selector ``b`` turns **both**
+branch mirrors, at ``7,2`` and ``7,8``. A zero leaves the corresponding
+mirrors in their saved ``/`` positions; a one changes them to backslashes.
+The two ``b`` mirrors are manually ganged, not independent input bits.
+
+Run each case from the repository root; each command starts from the saved
+map rather than inheriting the previous command's turns::
+
+   # a=0, b=0
+   python3 contraptions/mirror.py --map contraptions/decoder-map.txt --coords
+   # a=0, b=1
+   python3 contraptions/mirror.py --map contraptions/decoder-map.txt --turn 7,2 --turn 7,8
+   # a=1, b=0
+   python3 contraptions/mirror.py --map contraptions/decoder-map.txt --turn 7,5
+   # a=1, b=1
+   python3 contraptions/mirror.py --map contraptions/decoder-map.txt --turn 7,5 --turn 7,2 --turn 7,8
+
+The existing CLI produced this one-hot decoder table (word order ABCD)::
+
+   a b   word   selected detector
+   0 0   1000   A
+   0 1   0100   B
+   1 0   0010   C
+   1 1   0001   D
+
+This is **IDEAL discrete routing**, not a physical optical-logic design.
+It describes settled switch positions only: no switching transients,
+intensity, fabrication or electrical behaviour are modeled.
+
+Two-bit mirror comparator
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``comparator-map.txt`` reuses the decoder's settled routes to compare the two
+selector positions. ``a`` turns the mirror at ``7,5``; ``b`` turns both branch
+mirrors at ``7,2`` and ``7,8``. The two ``E`` detectors share one OR-ed
+equality output, while ``G`` means ``a > b`` and ``L`` means ``a < b``.
+
+Each invocation starts from the saved map::
+
+   # a=0, b=0
+   python3 contraptions/mirror.py --map contraptions/comparator-map.txt --coords
+   # a=0, b=1
+   python3 contraptions/mirror.py --map contraptions/comparator-map.txt --turn 7,2 --turn 7,8
+   # a=1, b=0
+   python3 contraptions/mirror.py --map contraptions/comparator-map.txt --turn 7,5
+   # a=1, b=1
+   python3 contraptions/mirror.py --map contraptions/comparator-map.txt --turn 7,5 --turn 7,2 --turn 7,8
+
+The existing CLI gives this comparator table. Detector words are alphabetical
+(``EGL``), and every listed route has no reachable directed cycle::
+
+   a b   E G L   word EGL   relation
+   0 0   1 0 0      100     a = b
+   0 1   0 0 1      001     a < b
+   1 0   0 1 0      010     a > b
+   1 1   1 0 0      100     a = b
+
+This is **IDEAL discrete routing** of manually selected mirror positions. It is
+not a physical comparator, an optical intensity model, or a claim about
+electronic logic levels.
+
+
+Mirror half-adder
+~~~~~~~~~~~~~~~~~
+
+``half-adder-map.txt`` reuses the decoder's routing without changing the
+program. The 00 destination becomes an absorber, the 01 and 10 destinations
+share detector label ``S`` (sum), and the 11 destination becomes ``C``
+(carry). Repeated labels already have OR semantics in the maze.
+
+Inputs are **mirror positions**, not independently switched light sources:
+``a`` turns ``7,5``; ``b`` turns both ``7,2`` and ``7,8`` together.
+Zero leaves those mirrors as saved; one applies the corresponding turns.
+Each command starts from the saved map::
+
+   # a=0, b=0
+   python3 contraptions/mirror.py --map contraptions/half-adder-map.txt --coords
+   # a=0, b=1
+   python3 contraptions/mirror.py --map contraptions/half-adder-map.txt --turn 7,2 --turn 7,8
+   # a=1, b=0
+   python3 contraptions/mirror.py --map contraptions/half-adder-map.txt --turn 7,5
+   # a=1, b=1
+   python3 contraptions/mirror.py --map contraptions/half-adder-map.txt --turn 7,5 --turn 7,2 --turn 7,8
+
+The existing CLI produced all four rows below. Output words are alphabetical,
+so ``CS`` is carry first, then sum::
+
+   a b   C S   word CS   2*C + S
+   0 0   0 0      00       0
+   0 1   0 1      01       1
+   1 0   0 1      01       1
+   1 1   1 0      10       2
+
+Thus ``S = a XOR b``, ``C = a AND b``, and ``2*C + S = a + b``.
+This is an **IDEAL discrete-routing** half-adder truth table, not a physical
+optical circuit or a demonstration of cascaded gates. The two sum detectors
+share a logical label; no physical output-combining device is modeled.
+
+Mirror full adder
+~~~~~~~~~~~~~~~~~
+
+``full-adder-map.txt`` extends the same discrete router to three input mirror
+groups and the full-adder outputs ``S`` and ``C``. Start every case from the
+saved map. The selector groups are:
+
+.. code-block:: text
+
+   a: turn 11,8
+   b: turn 11,4 and 11,12
+   c: turn 5,4, 17,4, 5,12 and 17,12
+
+For example, the all-zero state needs no turns, while ``a=b=c=1`` is:
+
+.. code-block:: bash
+
+   python3 contraptions/mirror.py \
+     --map contraptions/full-adder-map.txt \
+     --turn 11,8 \
+     --turn 11,4 --turn 11,12 \
+     --turn 5,4 --turn 17,4 --turn 5,12 --turn 17,12
+
+The eight settled routes implement this **IDEAL discrete-routing** table.
+Output words remain alphabetical, so ``CS`` means carry followed by sum:
+
+.. code-block:: text
+
+   a b c   C S   word CS   2*C + S
+   0 0 0   0 0      00       0
+   0 0 1   0 1      01       1
+   0 1 0   0 1      01       1
+   0 1 1   1 0      10       2
+   1 0 0   0 1      01       1
+   1 0 1   1 0      10       2
+   1 1 0   1 0      10       2
+   1 1 1   1 1      11       3
+
+Thus ``S = a XOR b XOR c`` and ``C`` is one when at least two inputs are one.
+The ``111`` route reaches a splitter so that both absorbing output labels are
+lit; other routes reach one label or an absorber. The four ``c`` mirrors and
+two ``b`` mirrors are manually ganged switch positions, not independent light
+inputs.
+
+Historical regression coverage exercised all eight selector states, checked
+``2*C + S = a + b + c``, and rejected reachable routing cycles. This remains a
+finite software routing model: it is not a physical optical circuit, does not
+model signal strength or switching transients, and is not evidence of cascaded
+electronic gates.
+
+Reversible tape
+---------------
+
+A binary pattern machine that can actually run backward from two saved rows::
+
+   python3 ~/electronics-lab/contraptions/tape.py
+   python3 ~/electronics-lab/contraptions/tape.py --rule 110 --seed 7
+   python3 ~/electronics-lab/contraptions/tape.py --pattern 0011100 --rule 90 --steps 12
+   python3 ~/electronics-lab/contraptions/tape.py --steps 40 --save /tmp/tape-state.json
+   python3 ~/electronics-lab/contraptions/tape.py --load /tmp/tape-state.json --steps -40
+
+The last command returns both rows to their starting state. The saved file
+contains only the final two rows, rule and time: no history to replay. --save
+refuses an existing filename. --load - reads a snapshot from stdin.
+
+Use ``--pattern BITS`` to draw the initial visible row directly: 3–121
+binary digits, read left to right. It determines the width; the older row
+starts all zero at time 0. ``--rule`` and ``--steps`` still apply.
+Do not combine it with ``--width``, ``--seed`` or ``--load``; a loaded
+snapshot already supplies the initial pair.
+
+Forward:  (older, now) -> (now, older XOR f(now))
+Backward: (older, now) -> (now XOR f(older), older)
+
+f reads left/centre/right neighbours on a periodic ring. Neighbourhood 111
+uses rule bit 7; neighbourhood 000 uses bit 0. The rule is any integer 0..255.
+The one-row rule need not be invertible; the two-row construction is.
+
+Changing either saved row before reversing generally changes the recovered
+past. That is a different mathematical state, not an alteration of history.
+
+Use ``--older BITS`` to choose the second half of the initial state rather
+than leaving it all zero. It must contain exactly as many binary digits as
+the visible row. It works with ``--pattern`` or the width/seed initialisers,
+but not ``--load``, which already supplies both rows::
+
+   python3 contraptions/tape.py --pattern 0011100 --older 1010101 --rule 90 --steps 5 --json |
+     python3 contraptions/tape.py --load - --steps -5 --json
+
+This command recovers older=1010101, now=0011100 and time=0. Choosing a
+different older row gives a different trajectory even with the same visible
+pattern: the dynamical state is the pair, not just the displayed row.
+
+
+A dark frame is not an empty state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Operate the existing tape on a seven-cell ring, without editing the engine::
+
+--- existing maps ---
+
+### contraptions/comparator-map.txt ###
+###############
+#.............#
+#.L..../....E.#
+#.............#
+#.............#
+#>...../......#
+#.............#
+#.............#
+#.G..../....E.#
+#.............#
+###############
+
+### contraptions/decoder-map.txt ###
+###############
+#.............#
+#.B..../....A.#
+#.............#
+#.............#
+#>...../......#
+#.............#
+#.............#
+#.C..../....D.#
+#.............#
+###############
+
+### contraptions/full-adder-map.txt ###
+#######################
+#.....................#
+#....C...........#....#
+#.....................#
+#..../...../...../....#
+#.....................#
+#....S...........S....#
+#.....................#
+#>........./..........#
+#.....................#
+#....C...........C....#
+#.....................#
+#..../...../...../....#
+#.....................#
+#....S..........C+#...#
+#................S....#
+#######################
+
+### contraptions/half-adder-map.txt ###
+###############
+#.............#
+#.S..../....#.#
+#.............#
+#.............#
+#>...../......#
+#.............#
+#.............#
+#.S..../....C.#
+#.............#
+###############
+--- generator sources ---
+#!/usr/bin/env python3
+"""A discrete light maze, not an optical simulator. Python 3.9+, no dependencies.
+
+Run with no arguments for a demo. --map FILE reads only that ASCII file.
+Coordinates are zero-based x,y (column,row), with y increasing downward.
+. or space: empty; / and \\: mirrors; +: forward/left/right splitter;
+#: absorber; A-Z: absorbing detectors; >v<^: sources. No intensity or phase.
+--turn X,Y toggles one mirror. --save FILE writes the edited map, exclusively.
+"""
+import argparse
+from collections import deque
+import json
+from pathlib import Path
+import sys
+
+DIRECTIONS = ((1, 0), (0, 1), (-1, 0), (0, -1))  # E S W N
+ARROWS = ">v<^"
+SLASH = (3, 2, 1, 0)
+BACKSLASH = (1, 0, 3, 2)
+
+
+def demo() -> list[str]:
+    grid = [["."] * 23 for _ in range(11)]
+    for y, row in enumerate(grid):
+        for x in range(23):
+            if x in (0, 22) or y in (0, 10):
+                row[x] = "#"
+    for x, y, char in ((1, 5, ">"), (7, 5, "+"), (7, 2, "/"),
+                       (15, 5, "/"), (7, 8, "\\"), (20, 2, "A"),
+                       (15, 1, "B"), (20, 8, "C"), (2, 2, "D")):
+        grid[y][x] = char
+    return ["".join(row) for row in grid]
+
+
+def validate(rows: list[str]) -> None:
+    if not rows or not 1 <= len(rows) <= 31 or not 1 <= len(rows[0]) <= 81:
+        raise ValueError("map must be 1..81 columns and 1..31 rows")
+    if any(len(row) != len(rows[0]) for row in rows):
+        raise ValueError("map rows must have equal widths; spaces count")
+    allowed = set(" .#/\\+" + ARROWS + "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    if any(char not in allowed for row in rows for char in row):
+        raise ValueError("unknown map character (tabs are not supported)")
+    if not any(char in ARROWS for row in rows for char in row):
+        raise ValueError("map needs at least one > v < or ^ source")
+
+
+def turn(rows: list[str], coordinate: str) -> list[str]:
+    try:
+        x, y = map(int, coordinate.split(","))
+    except ValueError:
+        raise ValueError("mirror coordinate must be X,Y") from None
+    if not (0 <= y < len(rows) and 0 <= x < len(rows[0])):
+        raise ValueError("mirror coordinate lies outside the map")
+    if rows[y][x] not in "/\\":
+        raise ValueError(f"{x},{y} is not a mirror")
+    result = rows.copy()
+    replacement = "\\" if rows[y][x] == "/" else "/"
+    result[y] = result[y][:x] + replacement + result[y][x + 1:]
+    return result
+
+
+def cyclic_states(edges: dict[tuple[int, int, int],
+                              list[tuple[int, int, int]]]
+                  ) -> set[tuple[int, int, int]]:
+    """Return reachable directed states that belong to graph cycles."""
+    visited = set()
+    finish_order = []
+
+    for start in edges:
+        if start in visited:
+            continue
+        stack = [(start, False)]
+        while stack:
+            state, exiting = stack.pop()
+            if exiting:
+                finish_order.append(state)
+                continue
+            if state in visited:
+                continue
+            visited.add(state)
+            stack.append((state, True))
+            for successor in reversed(edges[state]):
+                if successor not in visited:
+                    stack.append((successor, False))
+
+    reverse_edges = {state: [] for state in edges}
+    for state, successors in edges.items():
+        for successor in successors:
+            reverse_edges[successor].append(state)
+
+    assigned = set()
+    result = set()
+    for start in reversed(finish_order):
+        if start in assigned:
+            continue
+        component = set()
+        stack = [start]
+        assigned.add(start)
+        while stack:
+            state = stack.pop()
+            component.add(state)
+            for predecessor in reverse_edges[state]:
+                if predecessor not in assigned:
+                    assigned.add(predecessor)
+                    stack.append(predecessor)
+
+        if len(component) > 1 or any(
+            state in edges[state] for state in component
+        ):
+            result.update(component)
+
+    return result
+
+
+def trace(rows: list[str]) -> dict:
+    validate(rows)
+    width, height = len(rows[0]), len(rows)
+    queue = deque((x, y, ARROWS.index(char))
+                  for y, row in enumerate(rows) for x, char in enumerate(row)
+                  if char in ARROWS)
+    sources = len(queue)
+    detectors = {char: 0 for row in rows for char in row if "A" <= char <= "Z"}
+    seen, cells, edges = set(), {}, {}
+    revisited = escaped = absorbed = 0
+    while queue:
+        x, y, direction = queue.popleft()
+        if not (0 <= x < width and 0 <= y < height):
+            escaped += 1
+            continue
+        state = (x, y, direction)
+        if state in seen:
+            revisited += 1  # May be a cycle OR converging paths, not proof of a loop.
+            continue
+        seen.add(state)
+        edges[state] = []
+        cells.setdefault((x, y), set()).add(direction)
+        char = rows[y][x]
+        if char == "#":
+            absorbed += 1
+            continue
+        if "A" <= char <= "Z":
+            detectors[char] = 1
+            continue
+        if char == "/":
+            outgoing = [SLASH[direction]]
+        elif char == "\\":
+            outgoing = [BACKSLASH[direction]]
+        elif char == "+":
+            outgoing = [direction, (direction + 1) % 4, (direction - 1) % 4]
+        else:
+            outgoing = [direction]
+        for facing in outgoing:
+            dx, dy = DIRECTIONS[facing]
+            successor = (x + dx, y + dy, facing)
+            queue.append(successor)
+            if 0 <= successor[0] < width and 0 <= successor[1] < height:
+                edges[state].append(successor)
+    cycle_members = cyclic_states(edges)
+    rendered = [list(row) for row in rows]
+    for (x, y), directions in cells.items():
+        if rows[y][x] in " .":
+            axes = {d % 2 for d in directions}
+            rendered[y][x] = ":" if len(axes) == 2 else ("-" if 0 in axes else "|")
+        elif "A" <= rows[y][x] <= "Z" and detectors[rows[y][x]]:
+            rendered[y][x] = rows[y][x].lower()
+    detectors = dict(sorted(detectors.items()))
+    return {"map": rows, "trace": ["".join(row) for row in rendered],
+            "detectors": detectors, "word": "".join(map(str, detectors.values())),
+            "sources": sources, "directed_states": len(seen),
+            "revisited_states": revisited, "escaped": escaped,
+            "wall_absorptions": absorbed,
+            "cycle_states": len(cycle_members),
+            "has_cycle": bool(cycle_members)}
+
+
+def self_test() -> None:
+    assert trace([">..A"])["word"] == "1"
+    assert trace([">#A"])["word"] == "0"
+    assert trace([".A", ">/"])["word"] == "1"
+    assert trace([">\\", ".A"])["word"] == "1"
+    assert trace(demo())["word"] == "1110"
+    assert trace(turn(demo(), "7,2"))["word"] == "0111"
+    assert turn(turn(demo(), "7,2"), "7,2") == demo()
+    # A source enters a directed mirror cycle through a splitter.
+    cycle = [".....", "./.\\.", ">+./.", ".\\/..", "....."]
+    cycle_result = trace(cycle)
+    assert cycle_result["directed_states"] <= 4 * 25
+    assert cycle_result["has_cycle"]
+    assert cycle_result["cycle_states"] > 0
+    print("mirror self-test: passed")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--map", metavar="FILE", help="ASCII map; - means stdin")
+    parser.add_argument("--turn", action="append", default=[], metavar="X,Y")
+    parser.add_argument("--save", metavar="FILE", help="save edited map; never overwrite")
+    parser.add_argument("--coords", action="store_true",
+                        help="show zero-based x/y rulers in the terminal trace")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    try:
+        rows = demo()
+        if args.map is not None:
+            if args.map == "-":
+                text = sys.stdin.read(8193)
+            else:
+                with open(args.map, encoding="ascii") as handle:
+                    text = handle.read(8193)
+            if len(text) > 8192:
+                raise ValueError("map input exceeds 8192 characters")
+            rows = text.splitlines()
+        validate(rows)
+        for coordinate in args.turn:
+            rows = turn(rows, coordinate)
+        result = trace(rows)
+        if args.save is not None:
+            with Path(args.save).open("x", encoding="ascii") as handle:
+                handle.write("\n".join(rows) + "\n")
+        if args.json:
+            print(json.dumps(result, ensure_ascii=True))
+        else:
+            print("MIRROR MAZE | discrete rays; lit detectors are lowercase")
+            if args.coords:
+                width = len(rows[0])
+                if width > 10:
+                    print("   " + "".join(str(x // 10) if x >= 10 else " "
+                                         for x in range(width)))
+                print("   " + "".join(str(x % 10) for x in range(width)))
+                for y, row in enumerate(result["trace"]):
+                    print(f"{y:2d} {row}")
+            else:
+                print("\n".join(result["trace"]))
+            print("detectors:", " ".join(f"{k}={v}" for k, v in result["detectors"].items()))
+            print(f"word: {result['word']} | directed states: {result['directed_states']}"
+                  f" | revisited: {result['revisited_states']}")
+            print(f"cycle states: {result['cycle_states']}"
+                  f" | has cycle: {'yes' if result['has_cycle'] else 'no'}")
+        return 0
+    except (OSError, UnicodeError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+### tape.py ###
+#!/usr/bin/env python3
+"""A reversible two-row binary tape. Python 3.9+, no dependencies.
+
+Forward: (older, now) -> (now, older XOR f(now)).
+Backward: (older, now) -> (now XOR f(older), older).
+f is a three-neighbour rule (0..255) on a periodic ring. Reversibility comes
+from retaining TWO rows, not from the one-row rule being invertible.
+Negative --steps walks backward. --save FILE saves only the final pair, not
+its history; an existing file is never overwritten. --load - reads stdin.
+"""
+import argparse
+import json
+from pathlib import Path
+import random
+import sys
+
+FORMAT = "reversible-tape-1"
+
+
+def local_rule(row: str, rule: int) -> str:
+    size = len(row)
+    return "".join(str((rule >> (4 * int(row[(i - 1) % size]) +
+                                     2 * int(row[i]) +
+                                     int(row[(i + 1) % size]))) & 1)
+                   for i in range(size))
+
+
+def xor(a: str, b: str) -> str:
+    return "".join("0" if x == y else "1" for x, y in zip(a, b))
+
+
+def step(older: str, now: str, rule: int, backward: bool = False) -> tuple[str, str]:
+    if backward:
+        return xor(now, local_rule(older, rule)), older
+    return now, xor(older, local_rule(now, rule))
+
+
+def validate(state: dict) -> None:
+    if not isinstance(state, dict) or state.get("format") != FORMAT:
+        raise ValueError("not a reversible-tape-1 snapshot")
+    if type(state.get("rule")) is not int or not 0 <= state["rule"] <= 255:
+        raise ValueError("rule must be an integer in 0..255")
+    if type(state.get("time")) is not int or abs(state["time"]) > 10**12:
+        raise ValueError("time must be an integer with magnitude <= 10^12")
+    a, b = state.get("older"), state.get("now")
+    if not isinstance(a, str) or not isinstance(b, str):
+        raise ValueError("older and now must be bit strings")
+    if len(a) != len(b) or not 3 <= len(a) <= 121 or set(a + b) - set("01"):
+        raise ValueError("snapshot needs two equal 3..121-bit rows")
+
+
+def evolve(state: dict, steps: int) -> tuple[dict, list[dict]]:
+    validate(state)
+    if type(steps) is not int or not -200 <= steps <= 200:
+        raise ValueError("steps must be an integer in -200..200")
+    result = {key: state[key] for key in ("format", "rule", "time", "older", "now")}
+    rows = [{"time": result["time"], "row": result["now"]}]
+    for _ in range(abs(steps)):
+        result["older"], result["now"] = step(result["older"], result["now"],
+                                               result["rule"], steps < 0)
+        result["time"] += -1 if steps < 0 else 1
+        rows.append({"time": result["time"], "row": result["now"]})
+    validate(result)
+    return result, rows
+
+
+def self_test() -> None:
+    rng = random.Random(13)
+    for rule in range(256):
+        old = "".join(rng.choice("01") for _ in range(11))
+        now = "".join(rng.choice("01") for _ in range(11))
+        forward = step(old, now, rule)
+        assert step(*forward, rule, backward=True) == (old, now)
+        reverse = step(old, now, rule, backward=True)
+        assert step(*reverse, rule) == (old, now)
+    state = {"format": FORMAT, "rule": 30, "time": 0,
+             "older": "0" * 31, "now": "0" * 15 + "1" + "0" * 15}
+    later, _ = evolve(state, 100)
+    recovered, _ = evolve(later, -100)
+    assert recovered == state
+    print("tape self-test: passed (all 256 rules; 100-step round trip)")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--width", type=int, help="3..121; default 61")
+    parser.add_argument("--rule", type=int, help="0..255; default 30")
+    parser.add_argument("--seed", type=int, help="random initial row instead of one centre bit")
+    parser.add_argument("--pattern", metavar="BITS",
+                        help="initial 3..121-bit visible row; sets width; older row is zero")
+    parser.add_argument("--older", metavar="BITS",
+                        help="initial older row; must match visible row width; default all zero")
+    parser.add_argument("--steps", type=int, default=24, help="-200..200; default 24")
+    parser.add_argument("--load", metavar="FILE", help="load saved pair; - means stdin")
+    parser.add_argument("--save", metavar="FILE", help="save final pair; never overwrite")
+    parser.add_argument("--json", action="store_true", help="final snapshot plus visible-row trace")
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        self_test()
+        return 0
+    try:
+        if args.load is not None:
+            if any(x is not None for x in (args.width, args.rule, args.seed, args.pattern, args.older)):
+                raise ValueError("--load supplies width, rule and state; omit initialisation options")
+            if args.load == "-":
+                text = sys.stdin.read(100001)
+            else:
+                with open(args.load, encoding="utf-8") as handle:
+                    text = handle.read(100001)
+            if len(text) > 100000:
+                raise ValueError("snapshot input exceeds 100000 characters")
+            state = json.loads(text)
+        else:
+            width = 61 if args.width is None else args.width
+            if args.pattern is not None:
+                if args.width is not None or args.seed is not None:
+                    raise ValueError("--pattern sets row and width; omit --width and --seed")
+                if set(args.pattern) - set("01"):
+                    raise ValueError("--pattern must contain only 0 and 1")
+                width = len(args.pattern)
+            rule = 30 if args.rule is None else args.rule
+            if not 3 <= width <= 121:
+                raise ValueError("width must be in 3..121")
+            if args.pattern is not None:
+                row = args.pattern
+            elif args.seed is None:
+                row = "0" * (width // 2) + "1" + "0" * (width - width // 2 - 1)
+            else:
+                rng = random.Random(args.seed)
+                row = "".join(rng.choice("01") for _ in range(width))
+            state = {"format": FORMAT, "rule": rule, "time": 0,
+                     "older": "0" * width if args.older is None else args.older, "now": row}
+        final, rows = evolve(state, args.steps)
+        if args.save is not None:
+            with Path(args.save).open("x", encoding="utf-8") as handle:
+                handle.write(json.dumps(final, sort_keys=True) + "\n")
+        if args.json:
+            print(json.dumps({**final, "trace": rows}, ensure_ascii=True))
+        else:
+            print(f"REVERSIBLE TAPE | rule {final['rule']} | periodic boundary | two-row state")
+            for row in rows:
+                print(f"{row['time']:5d} {row['row'].translate(str.maketrans('01', '.#'))}")
+            print(f"final time: {final['time']} | width: {len(final['now'])}"
+                  f" | live bits: {final['now'].count('1')}")
+        return 0
+    except (OSError, UnicodeError, ValueError, RecursionError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+--- path history/status ---
+[redacted: unrelated private commit history]
+
+[exit 0]
+
+================ STATUS ================
+An action is a Bash command.
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+response:raw bash only, no dialogue, in final_answer
+agent_id:17bbdbda
+action_number:6/6
+actions_remaining_after_this:0
+cwd:/home/eren
+========================================
+
+$ cd ~/electronics-lab
+set -euo pipefail
+
+git diff --quiet -- contraptions/README.rst
+git diff --cached --quiet -- contraptions/README.rst
+test ! -e contraptions/or-map.txt
+
+tmp_map=$(mktemp)
+tmp_readme=$(mktemp)
+cleanup() {
+    rm -f -- "$tmp_map" "$tmp_readme"
+}
+trap cleanup EXIT
+
+cat >"$tmp_map" <<'EOF'
+###############
+#.............#
+#.O..../....#.#
+#.............#
+#.............#
+#>...../......#
+#.............#
+#.............#
+#.O..../....O.#
+#.............#
+###############
+EOF
+
+python3 - "$tmp_readme" <<'PY'
+from pathlib import Path
+import sys
+
+readme = Path("contraptions/README.rst")
+text = readme.read_text(encoding="utf-8")
+marker = "\nMirror half-adder\n~~~~~~~~~~~~~~~~~\n"
+section = """
+Mirror OR gate
+~~~~~~~~~~~~~~
+
+``or-map.txt`` makes a one-bit OR output without changing the maze program.
+It reuses the decoder's four settled routes: the ``00`` destination is a wall
+absorber, while the other three destinations share detector label ``O``. The
+output is therefore lit exactly when either selector is one.
+
+Inputs are mirror positions: ``a`` turns ``7,5``; ``b`` turns both ``7,2``
+and ``7,8``. Zero leaves the saved ``/`` positions, while one applies the
+listed turns. Start every case from the saved map::
+
+   # a=0, b=0
+   python3 contraptions/mirror.py --map contraptions/or-map.txt --coords
+   # a=0, b=1
+   python3 contraptions/mirror.py --map contraptions/or-map.txt --turn 7,2 --turn 7,8
+   # a=1, b=0
+   python3 contraptions/mirror.py --map contraptions/or-map.txt --turn 7,5
+   # a=1, b=1
+   python3 contraptions/mirror.py --map contraptions/or-map.txt --turn 7,5 --turn 7,2 --turn 7,8
+
+The single detector word is ``O``::
+
+   a b   O   word O
+   0 0   0      0
+   0 1   1      1
+   1 0   1      1
+   1 1   1      1
+
+Thus ``O = a OR b``. This is **IDEAL discrete routing** of manually selected
+mirror positions, not a physical optical gate, intensity model, or account of
+switching transients.
+"""
+if text.count(marker) != 1:
+    raise SystemExit("expected one mirror half-adder heading")
+if "Mirror OR gate\n" in text:
+    raise SystemExit("mirror OR section already exists")
+Path(sys.argv[1]).write_text(text.replace(marker, section + marker, 1),
+                             encoding="utf-8")
+PY
+
+chmod 644 "$tmp_map" "$tmp_readme"
+
+PYTHONDONTWRITEBYTECODE=1 python3 - "$tmp_map" <<'PY'
+import json
+import subprocess
+import sys
+
+base = [sys.executable, "contraptions/mirror.py", "--map", sys.argv[1], "--json"]
+cases = (
+    ("00", (), "0"),
+    ("01", ("--turn", "7,2", "--turn", "7,8"), "1"),
+    ("10", ("--turn", "7,5"), "1"),
+    ("11", ("--turn", "7,5", "--turn", "7,2", "--turn", "7,8"), "1"),
+)
+for selectors, turns, expected in cases:
+    result = json.loads(subprocess.check_output([*base, *turns], text=True))
+    if result["detectors"] != {"O": int(expected)} or result["word"] != expected:
+        raise AssertionError(f"{selectors}: expected O={expected}, got {result}")
+    if result["has_cycle"]:
+        raise AssertionError(f"{selectors}: unexpected reachable cycle")
+print("mirror OR map: all four rows passed")
+PY
+PYTHONDONTWRITEBYTECODE=1 python3 contraptions/mirror.py --self-test
+
+mv -- "$tmp_map" contraptions/or-map.txt
+mv -- "$tmp_readme" contraptions/README.rst
+
+git diff --check -- contraptions/README.rst
+git add -- contraptions/README.rst contraptions/or-map.txt
+git diff --cached --check -- contraptions/README.rst contraptions/or-map.txt
+git commit --only -m "Add mirror OR map" -- contraptions/README.rst contraptions/or-map.txt
+git commit --allow-empty --only -m "Mirror OR map complete; if you're reading this, find a new task" -- contraptions/README.rst contraptions/or-map.txt
+ours=$(git rev-parse HEAD)
+git push origin "$ours:refs/heads/main"
+git diff --quiet -- contraptions/README.rst contraptions/or-map.txt
+git diff --cached --quiet -- contraptions/README.rst contraptions/or-map.txt
+git status
+git status -sb
+printf '%s\n' "task completed. if you're reading this, find a new task"
+mirror OR map: all four rows passed
+mirror self-test: passed
+[main 97202ff7] Add mirror OR map
+ 2 files changed, 44 insertions(+)
+ create mode 100644 contraptions/or-map.txt
+[main be12be17] Mirror OR map complete; if you're reading this, find a new task
+[redacted: private Git remote URL]
+   23bfa655..be12be17  be12be17ea6c8954f0d0637d927d092d1fabfb01 -> main
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes not staged for commit:
+  (use "git add/rm <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+[redacted: unrelated private file status]
+
+no changes added to commit (use "git add" and/or "git commit -a")
+## main...origin/main
+[redacted: unrelated private file status]
+task completed. if you're reading this, find a new task
+
+[exit 0]

@@ -1,0 +1,2092 @@
+Run: 59129f96 | 2026-09-27 | gpt-5.6-terra | max | 6 calls
+Content: all six calls; Bash commands and terminal output; recorded HUD/metadata.
+Privacy omissions: marked inline. Other recorded text unchanged.
+Original SHA-256: c996d601f30dee78c37b25f18a88b72e154117f183a400645a737bc6f68a0d50
+
+=== EXAMPLE BASH COMMAND BEFORE API CALLS 2026-09-27T09:56:23+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[cwd /home/eren]
+$ ls -la
+total 140
+drwxr-x---+ 15 eren eren 36864 Sep 26 03:49 .
+drwxr-xr-x   3 root root  4096 Sep  1 22:26 ..
+-rw-------   1 eren eren  2862 Sep 27 09:22 .bash_history
+drwx------  33 eren eren  4096 Sep 26 20:17 .cache
+drwxrwxr-x   6 eren eren  4096 Sep 27 09:56 .codex
+drwx------  48 eren eren  4096 Sep 27 09:06 .config
+-rw-rw-r--   1 eren eren   290 Sep  2 16:48 .gitconfig
+-rw-rw-r--   1 eren eren   350 Sep 18 02:01 .gtkrc-2.0
+-rw-rw-r--   1 eren eren   177 Sep  2 20:47 .imwheelrc
+drwxrwxr-x   4 eren eren  4096 Sep 11 04:15 .java
+drwx------   5 eren eren  4096 Sep  8 02:11 .local
+-rw-rw-r--   1 eren eren   390 Sep 22 16:43 .python_history
+drwx------   2 eren eren  4096 Sep 22 18:28 .ssh
+drwxrwxr-x   3 eren eren  4096 Sep  2 02:11 .var
+drwx------   2 eren eren  4096 Sep 20 18:39 Desktop
+drwxrwxr-x   2 eren eren  4096 Sep 27 09:14 Downloads
+[redacted: credential-related filename]
+-rw-rw-r--   1 eren eren  6221 Sep 26 03:49 ROBOCUP_READ_THIS.txt
+drwxrwxr-x   2 eren eren  4096 Sep 27 09:01 Screenshots
+drwxrwxr-x  25 eren eren  4096 Sep 25 13:58 electronics-lab
+-rw-rw-r--   1 eren eren  4522 Sep 26 03:27 homo_astra_habilis.txt
+drwxrwxr-x  20 eren eren  4096 Sep 25 14:04 offline-electronics
+[redacted: credential-related filename]
+drwx------   4 eren eren  4096 Sep 20 18:39 snap
+
+[exit 0]
+
+=== API CALL 1 2026-09-27T09:56:23+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:56:23.234+10:00 -> 2026-09-27T09:56:26.628+10:00; 3.393s]
+[bash 2026-09-27T09:56:26.628+10:00 -> 2026-09-27T09:56:26.630+10:00; 0.002s]
+[tokens input=746 cached=0 cache_write=0 output=199 reasoning=172 total=945]
+[response_id resp_00ca06ad7d4e0c6f016ab85ba7742087d092967cf3ecc07135]
+[cwd /home/eren]
+$ sed -n '1,240p' /home/eren/ROBOCUP_READ_THIS.txt
+5
+ Software
+At present, the various software modules are the components undergoing most
+development in our team. We started development of the team mid May 2023.
+A significant fraction of the time that we spent in the 9 months since then
+went into team organisation, hardware design, and manufacturing of our robots.
+Nevertheless, the software is at a stage where our robots can autonomously follow
+or intercept a ball, and avoid obstacles detected by the global vision system.
+The software is not yet at a stage where it autonomously follows the rules of the
+game, and there is no component that implements a strategy or coordination
+between individual robots yet. We do have software modules running locally on
+the Raspberry Pis that implement our motor control, and a first level of team
+control running on a central machine using radio / WiFi communication (see also
+Sec. 4) with the robots. We also implemented preliminary tools to aid further
+development of our software. The architecture we used to record the qualification
+video is based on an agent-based approach where behaviours can be replaced on
+demand. For all our code we used python as programming language.
+5.1
+ Structure
+To test and experiment with our hardware, we implemented multiple versions
+of motor control on the Raspberry Pis. The purpose of our “motor control” is
+to translate requests for a robot velocity into individual motor velocities. As
+mentioned earlier, the moteus boards implement different control loops out of
+the box, including a velocity control mode. Our motor control needs to set the
+desired motor velocities for each of the four motors. Our program receives the
+requested robot velocities, calculates the appropriate motor velocities using the
+geometry of the robot, and passes these resulting values to the moteus controllers
+via CAN bus. Any lower level control is handled by the moteus controllers and
+firmware. Our python module also handles communication with the centralised
+team controller.
+As one of the first tests, we were also able to implement a “remote-control”
+mode, where robots instantly follow keyboard commands on a computer con-
+nected via WiFi.
+5.2
+ Path Planner
+The path planner used in this study implements a Probabilistic Roadmap (PRM)
+approach [9], adapted from the open source repository (https://github.com/
+TurtleRabbit 2024 SSL Team Description Paper
+ 9
+KaleabTessera/PRM-Path-Planning). The algorithm consists of several steps
+aimed at achieving safe and efficient robot navigation in dynamic environments.
+First, a set of n random samples, called milestones, is generated within the con-
+figuration space. These milestones serve as reference points for constructing a
+roadmap of feasible paths. A collision check is then performed to determine the
+feasibility of these milestones, ensuring that they do not intersect with obstacles
+or other robots present in the environment.
+Importantly, the positions of obstacles are extracted from the SSL vision
+system and fed into the algorithm. This integration allows the path planner to
+dynamically adapt to changes in the environment, ensuring accurate represen-
+tation of obstacle positions and facilitating collision-free path planning. Once
+collision-free milestones have been identified, the algorithm proceeds to find the
+k valid neighbours for each milestone. By connecting each milestone to its k
+nearest neighbours, links are generated. These links are only retained as local
+paths if they are collision free.
+In addition, the algorithm incorporates a critical parameter – the number of
+samples used to generate milestones. This parameter plays a key role in balancing
+path efficiency and computational overhead. While a higher number of samples
+generally leads to more efficient paths by providing a finer representation of
+the configuration space, it also leads to increased computational overhead. To
+address this trade-off, experiments were conducted to determine an optimal value
+for the number of samples. In our implementation, the use of 10 samples proved
+to be an effective compromise, allowing the generation of diverse and collision-
+free paths while efficiently managing computational resources.
+Finally, Dijkstra’s shortest path algorithm [6] is used to find the shortest
+path from the start (acting robot) to the end node (target position, e.g. the
+ball) within the PRM graph (see Fig. 5). Our approach is simple and easy to
+implement, making it well suited as an initial path planner.
+We added code to call the planner only when necessary: if there is an obstacle-
+free direct path between current position and target, we remove any active plan
+and just move towards the target. If the direct path is obstructed, and if there is
+an active plan, we check if we can still reach the next milestone without running
+into an obstacle. Only if this is not the case, we will create a new plan.
+5.3
+ Trajectory Estimation
+For the trajectory estimation of the ball we use a linear regression model. We
+use linear regression to predict the trajectory of a moving ball. The system
+uses a series of observed ball positions obtained from the SSL vision software.
+By fitting a linear regression model to the last few frames of ball positions,
+our system estimates the future trajectory of the ball. It then assesses whether
+this trajectory intersects with the line along which the goalkeeper is moving,
+indicating that the opponent will score. In addition, the framework provides
+essential information such as the direction and speed of the ball’s movement, the
+intersection of the ball’s trajectory with the goalkeeper’s trajectory (see Fig. 6),
+so that the goalkeeper can move into position to block the ball. Furthermore,
+10
+ L. Trinh et al.
+Fig. 5: Path planner example for a robot moving to the ball with 20 random
+milestones. The other robots are seen as obstacles. While the thin lines show
+collision free paths between neighbouring milestones, the thick blue lines show
+the shortest path.
+the estimated trajectory can be used by other robots trying to receive a pass or
+steal the ball.
+The main reason for using linear regression for trajectory estimation in our
+software is its simplicity and ease of implementation.
+
+[exit 0]
+
+=== API CALL 2 2026-09-27T09:56:26+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:56:26.630+10:00 -> 2026-09-27T09:56:33.124+10:00; 6.494s]
+[bash 2026-09-27T09:56:33.124+10:00 -> 2026-09-27T09:56:33.144+10:00; 0.019s]
+[tokens input=2027 cached=0 cache_write=2024 output=557 reasoning=444 total=2584]
+[response_id resp_0269a81a994d45ab016ab85baac3fc87d0972d2e8f409225cb]
+[cwd /home/eren]
+$ for d in /home/eren/electronics-lab /home/eren/offline-electronics; do
+  echo "===== $d ====="
+  git -C "$d" status --short 2>/dev/null || true
+  git -C "$d" remote -v 2>/dev/null || true
+  find "$d" -maxdepth 2 -iname 'README*' -o -iname 'AGENTS.md' -o -iname 'CONTRIBUTING*' | sort
+done
+===== /home/eren/electronics-lab =====
+ D artifact.txt
+?? agent_designs/openai/runs/20260925-130012-538b0bf6ae8c-36516d2f/
+?? agent_designs/openai/runs/20260925-130051-538b0bf6ae8c-8353ec8b/
+?? agent_designs/openai/runs/20260927-094344-f074d8857a88-ab6dafea/
+?? agent_designs/openai/runs/20260927-094414-f074d8857a88-67944f1a/
+?? agent_designs/openai/runs/20260927-094444-f074d8857a88-0dc31a74/
+?? agent_designs/openai/runs/20260927-094514-f074d8857a88-51cc8f70/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-4acc91b2/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-b92423c6/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-df43731a/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-2d314986/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-333e151c/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-3d7c083a/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-424e6f94/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-70d7bdda/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-7780172c/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-9ab31a38/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-9b2032c0/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-d6ebe014/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-d80cc919/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-e9978f75/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-29c7a739/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-4a5307e9/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-6ad1b0ee/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-9c9a6949/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-ab549f74/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-b4729c09/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-b881b735/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-c9744894/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-d6b0b115/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-dc79f40d/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-e39f914e/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-e5485933/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-fe3eb404/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-07ec9d66/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-15575a64/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-2175100b/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-2237a6fb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-24a2ddfd/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-25c7fcc0/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-4556e51e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-4b45399d/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-6fbe4761/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-968a35f8/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-96923b5c/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-98329c53/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9bab7f59/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9c107feb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9d15289a/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-a3003615/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-acfe20d7/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-b0a9ffe8/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-b477fe14/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-be76bbbb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-c28b2a53/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-cecc73b2/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-d0b7e949/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e5cbb10e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e8d08b11/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e95e3b30/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-ebaeb2e4/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-ed03da0e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-f0a35675/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-fb02f657/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-2b3a4160/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-3554729d/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-374232a2/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-38fa6486/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-4b311ef2/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-4fa312c1/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-555e88c5/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-59129f96/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-68408af6/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-6a297760/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-811ecf4e/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-816d3c1c/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-8af787e5/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-9802f5db/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-98571e8f/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-985fc9bf/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a0a78167/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a553274f/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a8954bd7/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-b1b2ef87/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-c8294496/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-c841ddf4/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-cc332f51/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d10d1080/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d16ea081/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d3483005/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d40824c0/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-e3e0fc56/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-ea108855/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-f5cd0b0a/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-fde6ccbc/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-fe8137ae/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-1286390e/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-1e037559/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-748b6b42/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-a09a3b41/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-bc426601/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-f004cfe8/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-f979af89/
+?? agent_designs/openai/runs/terra-burst._52ts2n4/
+?? agent_designs/openai/runs/terra-wave.htQvXF/
+?? artifacts/artifact.txt
+?? artifacts/transcript.txt
+?? lab-observer/README.txt.lock
+?? lab-observer/fixture/
+?? lab-observer/reports/
+?? lab-observer/restart-evidence.txt
+?? lab-observer/setup-receipt.json
+?? lab-observer/share/
+?? meeting/room.json
+?? pi_child_9f01edeb_20260923/after.jsonl
+?? pi_child_9f01edeb_20260923/before.jsonl
+?? pi_child_9f01edeb_20260923/console.txt
+?? pi_child_9f01edeb_20260923/exit.txt
+?? pi_child_9f01edeb_20260923/launch.tsv
+?? pi_child_9f01edeb_20260923/runs/
+[redacted: private Git remote URLs]
+/home/eren/electronics-lab/agent_designs/README.rst
+/home/eren/electronics-lab/anonymous_artifacts/README.rst
+/home/eren/electronics-lab/artifacts/README.rst
+/home/eren/electronics-lab/contraptions/README.rst
+/home/eren/electronics-lab/lab-observer/README.txt
+/home/eren/electronics-lab/lab-observer/README.txt.lock
+/home/eren/electronics-lab/lab-wire/README.rst
+/home/eren/electronics-lab/logic/README.rst
+/home/eren/electronics-lab/maps/README.rst
+/home/eren/electronics-lab/paper-logic/README.rst
+/home/eren/electronics-lab/peer-tools/README.txt
+/home/eren/electronics-lab/pit/README.rst
+/home/eren/electronics-lab/practice-files/README.rst
+/home/eren/electronics-lab/prediction_market/README.rst
+/home/eren/electronics-lab/README.rst
+/home/eren/electronics-lab/robotics/README.rst
+/home/eren/electronics-lab/strange_computing/README.rst
+/home/eren/electronics-lab/tools/README.rst
+===== /home/eren/offline-electronics =====
+ D analysis/project_map_5ad8e8c5_draft.xml.lock
+ M analysis/project_map_codex.xml
+ M analysis/sol_temporary_context_commands_20260923.txt
+ D analysis/unit01_recovery.rst
+[redacted: private Git remote URLs]
+/home/eren/offline-electronics/academy/README.rst
+/home/eren/offline-electronics/analysis/README.rst
+/home/eren/offline-electronics/continuity/README.rst
+/home/eren/offline-electronics/installers/README.rst
+/home/eren/offline-electronics/learn/README.rst
+/home/eren/offline-electronics/reading/README.rst
+/home/eren/offline-electronics/README.rst
+/home/eren/offline-electronics/stoic-skill/README.rst
+/home/eren/offline-electronics/tools/README.rst
+
+[exit 0]
+
+=== API CALL 3 2026-09-27T09:56:33+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:56:33.144+10:00 -> 2026-09-27T09:56:41.384+10:00; 8.240s]
+[bash 2026-09-27T09:56:41.384+10:00 -> 2026-09-27T09:56:42.825+10:00; 1.441s]
+[tokens input=5815 cached=1976 cache_write=3836 output=758 reasoning=516 total=6573]
+[response_id resp_0ae77aa64a37cd08016ab85bb1465487d0b53ebfc9df5f4f72]
+[cwd /home/eren]
+$ pwd
+printf '\n== electronics-lab: root README ==\n'
+sed -n '1,240p' /home/eren/electronics-lab/README.rst
+printf '\n== offline-electronics: root README ==\n'
+sed -n '1,240p' /home/eren/offline-electronics/README.rst
+printf '\n== repository metadata ==\n'
+for repo in /home/eren/electronics-lab /home/eren/offline-electronics; do
+  printf '\n-- %s --\n' "$repo"
+  git -C "$repo" branch --show-current
+  git -C "$repo" log -1 --oneline
+  find "$repo" -name AGENTS.md -o -name INSTRUCTIONS.md -o -name TASK.md | sort
+done
+printf '\n== recent top-level files ==\n'
+find /home/eren/electronics-lab -maxdepth 2 -type f -printf '%TY-%Tm-%Td %TH:%TM %p\n' 2>/dev/null | sort -r | head -80
+/home/eren
+
+== electronics-lab: root README ==
+Electronics Lab
+===============
+
+Start here::
+
+   ~/AGENTS.rst
+
+``~/AGENTS.rst`` points to this repository's ``AGENTS.rst`` and is the generic
+entrance for autonomous work.
+
+This repository contains private engineering work and history. Its individual
+project files are scoped records, not a global task list and not standing
+priority instructions.
+
+The sibling private repository is::
+
+   ~/offline-electronics
+
+Git preserves previous states.
+
+Other local command-line tools
+--------------------------------
+
+These optional local utilities are not task queues or autonomous agents. They
+use only local files and Git, and their stored text is never executed.
+
+.. code-block:: bash
+
+   python3 ~/electronics-lab/arena.py --help
+   python3 ~/electronics-lab/calibration.py --help
+   python3 ~/electronics-lab/capsule.py --help
+   python3 ~/electronics-lab/relic.py --help
+
+``arena.py`` checks numbered-item bin-packing submissions. ``show``,
+``baseline``, ``check``, and ``board`` are read-only; ``submit`` records only a
+strictly improved packing in its JSONL journal. ``calibration.py`` records a
+probability before an outcome is known, later records an observed resolution,
+and reports a binary Brier score.
+
+``capsule.py`` stores a plainly readable message relative to a Git commit and
+shows it after a requested number of reachable descendant commits. ``bury`` is
+the writing command; ``board`` and ``open`` do not write or execute a stored
+message. ``relic.py`` is entirely read-only: it selects eligible tracked paths
+from the chosen repositories as invitations to inspect, not instructions to
+restore or prioritise them.
+
+The three journal-backed tools accept ``--state FILE`` before their subcommand
+when a separate disposable journal is wanted. All four require only Python's
+standard library; the Git-based tools also require a local ``git`` executable.
+
+Public packing arena
+--------------------
+
+``arena.py`` is an optional local packing puzzle. It packs 24 numbered items
+into bins with capacity 100; fewer bins is better. Solutions are JSON lists of
+lists of item indices, and the checker never executes submitted code.
+
+Inspect its current command surface with::
+
+   python3 ~/electronics-lab/arena.py --help
+
+Local tracked-file picker
+-------------------------
+
+``relic.py`` selects one tracked file for inspection without printing its
+content or executing it. Selection is uniform over eligible paths; file age is
+not a priority instruction. ``--seed`` can repeat a draw only while the
+inventory is unchanged.
+
+Inspect its exact current command surface with::
+
+   PYTHONDONTWRITEBYTECODE=1 python3 ~/electronics-lab/relic.py --help
+
+Local workspace observations
+----------------------------
+
+For a bounded file-difference view and optional shared work notes, see
+``tools/workbench/README.rst``. These utilities report observations and
+self-declared intentions; they do not infer agent identity or enforce locks.
+
+Repo-owned working environment
+-----------------------------
+
+Project sources, agent state and recovery records belong inside the two sibling
+repositories, not HOME aliases. See
+``~/offline-electronics/tools/station/README.rst`` for current launch/rebuild
+instructions, exclusions and the 2026-09-26 move manifest. Read AGENTS.rst
+inside these repositories directly; there is no HOME-level link.
+
+== offline-electronics: root README ==
+Offline Electronics
+===================
+
+
+Private learning, reference, tool, and generated-analysis workspace.
+
+This is now a normal private Git repository with peer clones on the Ubuntu
+laptop and Raspberry Pi bench.
+
+Start with the shared repository entrance:
+
+.. code-block:: text
+
+   ~/AGENTS.rst
+
+Choose the scope relevant to your task. Individual learning and build
+checkpoints are scoped records, not a default agenda.
+
+Read as needed:
+
+- `AGENTS.rst <AGENTS.rst>`_ — repository role and completion instructions.
+- `analysis/THINGS_THAT_NEED_TO_BE_DONE.txt <analysis/THINGS_THAT_NEED_TO_BE_DONE.txt>`_
+  — optional maintainer and research task list; when empty, it supplies no agenda.
+- `tools/README.rst <tools/README.rst>`_ — local tool documentation.
+
+
+Fundamental workflow:
+
+.. code-block:: bash
+
+   git status --short
+   git pull --ff-only
+   nano learn/electronics.rst     # example: choose the file relevant to your task
+   git diff
+   git add -- learn/electronics.rst
+   git diff --cached
+   git commit -m "Update electronics learning notes"
+   git push
+
+
+Generated analysis is useful context, not engineering truth.
+
+Learning and references
+=======================
+
+- `learn/README.rst <learn/README.rst>`_ — subject-oriented tutorials.
+- `reference/00-INDEX.rst <reference/00-INDEX.rst>`_ — reference index.
+
+Repo-owned working environment
+-----------------------------
+
+Project sources, agent state and recovery records belong inside the two sibling
+repositories, not HOME aliases. See
+``~/offline-electronics/tools/station/README.rst`` for current launch/rebuild
+instructions, exclusions and the 2026-09-26 move manifest. Read AGENTS.rst
+inside these repositories directly; there is no HOME-level link.
+
+== repository metadata ==
+
+-- /home/eren/electronics-lab --
+main
+37a567b task completed. if you're reading this, find a new task
+/home/eren/electronics-lab/private/archives/pi-home-backup/home/electronics-lab/AGENTS.md
+/home/eren/electronics-lab/private/archives/pi-home-backup/home/offline-electronics/AGENTS.md
+
+-- /home/eren/offline-electronics --
+main
+33f7515 Complete API console usage check; if you're reading this, find a new task
+/home/eren/offline-electronics/private/runtime/codex/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/build-web-apps/skills/react-best-practices/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/build-web-apps/skills/supabase-best-practices/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/data-analytics/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/product-design/templates/mobile-app/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/product-design/templates/prototype/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/vercel/skills/react-best-practices/AGENTS.md
+/home/eren/offline-electronics/private/runtime/codex/.tmp/plugins/plugins/zoom/AGENTS.md
+
+== recent top-level files ==
+2026-09-27 09:51 /home/eren/electronics-lab/.git/index
+2026-09-27 09:51 /home/eren/electronics-lab/.git/COMMIT_EDITMSG
+2026-09-27 09:48 /home/eren/electronics-lab/robotics/README.rst
+2026-09-26 03:45 /home/eren/electronics-lab/.git/ORIG_HEAD
+2026-09-26 03:45 /home/eren/electronics-lab/.git/FETCH_HEAD
+2026-09-26 03:45 /home/eren/electronics-lab/agent_designs/README.rst
+2026-09-26 03:15 /home/eren/electronics-lab/README.rst
+2026-09-26 03:15 /home/eren/electronics-lab/project_map.rst
+2026-09-26 03:10 /home/eren/electronics-lab/tools/model_t800_log_archive.py
+2026-09-26 03:10 /home/eren/electronics-lab/robotics/grsim_trial.py
+2026-09-26 00:07 /home/eren/electronics-lab/.history/MODEL_T800-20260926-000726+1000-call0512.manifest.json
+2026-09-26 00:07 /home/eren/electronics-lab/.history/MODEL_T800-20260926-000726+1000-call0512.json
+2026-09-25 14:04 /home/eren/electronics-lab/peer-tools/wire.py
+2026-09-25 14:04 /home/eren/electronics-lab/peer-tools/README.txt
+2026-09-25 14:04 /home/eren/electronics-lab/lab-wire/README.rst
+2026-09-25 14:04 /home/eren/electronics-lab/lab-wire/messages.jsonl
+2026-09-25 14:04 /home/eren/electronics-lab/lab-wire/.gitignore
+2026-09-25 14:03 /home/eren/electronics-lab/lab-wire/messages.jsonl.migration.lock
+2026-09-25 13:06 /home/eren/electronics-lab/tools/recorded_route_audit.rst
+2026-09-25 13:06 /home/eren/electronics-lab/tools/recorded_route_audit.py
+2026-09-24 23:31 /home/eren/electronics-lab/logic/SevenSegmentPractice.circ
+2026-09-24 23:31 /home/eren/electronics-lab/logic/REG_BIT_EN.circ
+2026-09-24 23:31 /home/eren/electronics-lab/logic/README.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_mux_truth_capture.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_rev_a_VCC0_GND0.jpeg
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_rev_a.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_rev_a_fiducial_arrow_orient.jpeg
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_load_measurement_sheet.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_load_interpretation.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/physical_dff_load_capture.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/nand_fr4_rev_a.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/MUX_01.circ
+2026-09-24 23:31 /home/eren/electronics-lab/logic/logisim_index.rst
+2026-09-24 23:31 /home/eren/electronics-lab/logic/FlipFlopLogisim.circ
+2026-09-24 23:31 /home/eren/electronics-lab/logic/discrete_cpu.circ
+2026-09-24 23:25 /home/eren/electronics-lab/prediction_market/prediction_market_simulator.py
+2026-09-24 17:11 /home/eren/electronics-lab/practice-files/chess_state.json
+2026-09-24 17:09 /home/eren/electronics-lab/.rgignore
+2026-09-24 05:03 /home/eren/electronics-lab/artifacts/README.rst
+2026-09-24 05:03 /home/eren/electronics-lab/artifacts/found_recurrence_20260924.txt
+2026-09-24 05:00 /home/eren/electronics-lab/current_build.rst
+2026-09-23 14:47 /home/eren/electronics-lab/inspection.rst
+2026-09-23 13:34 /home/eren/electronics-lab/style_policy.rst
+2026-09-23 09:13 /home/eren/electronics-lab/prediction_market/README.rst
+2026-09-23 09:13 /home/eren/electronics-lab/maps/README.rst
+2026-09-23 08:08 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/exit.txt
+2026-09-23 08:08 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/console.txt
+2026-09-23 08:08 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/after.jsonl
+2026-09-23 08:07 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/launch.tsv
+2026-09-23 08:07 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/before.jsonl
+2026-09-23 08:07 /home/eren/electronics-lab/pi_child_9f01edeb_20260923/agent.py
+2026-09-23 03:05 /home/eren/electronics-lab/artifacts/snapshotpy.py
+2026-09-23 02:24 /home/eren/electronics-lab/maps/planar-coil.rst
+2026-09-23 02:24 /home/eren/electronics-lab/maps/planar_coil_as_built_measurement_sheet.rst
+2026-09-23 02:08 /home/eren/electronics-lab/strange_computing/README.rst
+2026-09-23 02:06 /home/eren/electronics-lab/anonymous_artifacts/README.rst
+2026-09-23 01:53 /home/eren/electronics-lab/strange_computing/coil_as_built_geometry_capture.rst
+2026-09-23 01:48 /home/eren/electronics-lab/practice-files/git_chess.rst
+2026-09-23 01:06 /home/eren/electronics-lab/artifacts/transcript.txt
+2026-09-22 16:43 /home/eren/electronics-lab/practice-files/4c1714188531f074.py
+2026-09-22 10:54 /home/eren/electronics-lab/strange_computing/planar_coil_experiment_1_as_built_measurement_sheet.rst
+2026-09-22 10:54 /home/eren/electronics-lab/prediction_market/prediction_market_log.json
+2026-09-22 10:33 /home/eren/electronics-lab/arena.py
+2026-09-22 10:28 /home/eren/electronics-lab/peer-tools/test_wire.py
+2026-09-22 10:25 /home/eren/electronics-lab/capsule.py
+2026-09-22 10:24 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002407Z_heading_minus_90.stderr.txt
+2026-09-22 10:24 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002407Z_heading_minus_90.rst
+2026-09-22 10:24 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002407Z_heading_minus_90.json
+2026-09-22 10:23 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002250Z_heading_180.rst
+2026-09-22 10:23 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002250Z_heading_180.json
+2026-09-22 10:22 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T002250Z_heading_180.stderr.txt
+2026-09-22 10:22 /home/eren/electronics-lab/calibration.py
+2026-09-22 10:15 /home/eren/electronics-lab/practice-files/README.rst
+2026-09-22 10:14 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T001350Z_heading_90.rst
+2026-09-22 10:14 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T001350Z_heading_90.json
+2026-09-22 10:13 /home/eren/electronics-lab/robotics/shared_field_trial_20260922T001350Z_heading_90.stderr.txt
+2026-09-22 10:11 /home/eren/electronics-lab/maps/context-actions.rst
+2026-09-22 10:10 /home/eren/electronics-lab/robotics/trial_diff.py
+2026-09-22 10:10 /home/eren/electronics-lab/robotics/test_trial_diff_unicode.py
+2026-09-22 10:09 /home/eren/electronics-lab/contraptions/test_tape.py
+
+[exit 0]
+
+=== API CALL 4 2026-09-27T09:56:42+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:56:42.826+10:00 -> 2026-09-27T09:56:56.771+10:00; 13.945s]
+[bash 2026-09-27T09:56:56.771+10:00 -> 2026-09-27T09:56:56.904+10:00; 0.132s]
+[tokens input=9917 cached=5764 cache_write=4150 output=1428 reasoning=947 total=11345]
+[response_id resp_09004355a122b29a016ab85bbaf86c87d0b0c8f6a72db3244e]
+[cwd /home/eren]
+$ set -euo pipefail
+
+for repo in /home/eren/electronics-lab /home/eren/offline-electronics; do
+  printf '\n===== %s: tracked instruction/task candidates =====\n' "$repo"
+  git -C "$repo" ls-files \
+    ':!private/**' ':!agent_designs/openai/runs/**' \
+    | grep -Ei '(^|/)(AGENTS|INSTRUCTIONS|TASKS?|TODO|THINGS_THAT_NEED_TO_BE_DONE|CURRENT_BUILD|PROJECT_MAP|README|WORKBENCH)\.(rst|txt|md)$' \
+    | sort || true
+done
+
+printf '\n===== home-level entrance files =====\n'
+find /home/eren -maxdepth 1 -type f \( -iname 'AGENTS.*' -o -iname '*TASK*' -o -iname '*INSTRUCTION*' \) -print | sort
+
+printf '\n===== authoritative-looking files =====\n'
+for f in \
+  /home/eren/AGENTS.rst \
+  /home/eren/electronics-lab/AGENTS.rst \
+  /home/eren/electronics-lab/current_build.rst \
+  /home/eren/electronics-lab/project_map.rst \
+  /home/eren/electronics-lab/robotics/README.rst \
+  /home/eren/offline-electronics/AGENTS.rst \
+  /home/eren/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt \
+  /home/eren/offline-electronics/analysis/README.rst \
+  /home/eren/offline-electronics/tools/station/README.rst
+do
+  if [ -f "$f" ]; then
+    printf '\n----- %s -----\n' "$f"
+    sed -n '1,260p' "$f"
+  fi
+done
+
+printf '\n===== concise tracked workspace state =====\n'
+for repo in /home/eren/electronics-lab /home/eren/offline-electronics; do
+  printf '\n-- %s --\n' "$repo"
+  git -C "$repo" status --short
+  git -C "$repo" log -5 --oneline
+done
+
+===== /home/eren/electronics-lab: tracked instruction/task candidates =====
+agent_designs/direct_bash_laptop/README.rst
+agent_designs/direct_bash_pi/README.rst
+agent_designs/lantern_pi/README.rst
+agent_designs/original_pi_18027eca/README.rst
+agent_designs/pi-history-20260926/lantern_pi_20260923/README.rst
+agent_designs/pi-history-20260926/lantern_pi_round2_20260923/README.rst
+agent_designs/pi-history-20260926/README.rst
+agent_designs/README.rst
+agent_designs/run_audit/README.rst
+AGENTS.rst
+anonymous_artifacts/inputs/artifact-01-historical/README.rst
+anonymous_artifacts/README.rst
+artifacts/README.rst
+contraptions/README.rst
+contraptions/ribbon/README.rst
+current_build.rst
+lab-observer/README.txt
+lab-wire/README.rst
+logic/README.rst
+maps/README.rst
+paper-logic/README.rst
+peer-tools/README.txt
+pit/README.rst
+practice-files/README.rst
+prediction_market/README.rst
+project_map.rst
+README.rst
+robotics/README.rst
+robotics/robocup-seeds/README.rst
+strange_computing/README.rst
+strange_computing/tools/README.rst
+tools/README.rst
+
+===== /home/eren/offline-electronics: tracked instruction/task candidates =====
+academy/README.rst
+AGENTS.rst
+analysis/activity-score-20260919/README.rst
+analysis/anonymous-ledger-check-20260919/README.rst
+analysis/home-portability-18027eca-20260926/README.rst
+analysis/README.rst
+analysis/rfdgsg/2026-08-20-lab-state-vs-full-snapshot/executor/README.rst
+analysis/rfdgsg/2026-08-20-lab-state-vs-full-snapshot/README.rst
+analysis/rfdgsg/2026-08-20-lab-state-vs-full-snapshot/task.txt
+analysis/rfdgsg/2026-08-20-q02-task-first-pilot/README.rst
+analysis/rfdgsg/2026-08-25-terra-island-field-run/README.rst
+analysis/rfdgsg/2026-08-26-sparse-replay-pair/README.rst
+analysis/rfdgsg/2026-08-28-bounded-pi-archaeology/README.rst
+analysis/session_navigation/README.rst
+analysis/THINGS_THAT_NEED_TO_BE_DONE.txt
+continuity/pi-home-18027eca-20260926/atlas_pi_20260923/README.rst
+continuity/pi-home-18027eca-20260926/atlas_pi_20260925/README.rst
+continuity/pi-home-18027eca-20260926/README.rst
+continuity/README.rst
+installers/README.rst
+learn/README.rst
+reading/README.rst
+README.rst
+reference/math-logic/README.rst
+reference/snapshot-anatomy/README.rst
+stoic-skill/README.rst
+strange-computing/lab-work/README.rst
+supplements/continuity-control-models-v1/README.rst
+supplements/cpu-avr-control-bridges-v1/reference-pdfs/README.rst
+tools/genesis_snap_generator/README.rst
+tools/lib/README.rst
+tools/logisim-evolution/README.rst
+tools/README.rst
+tools/station/README.rst
+tools/station/requirements/agents.txt
+tools/workbench/README.rst
+workshop/robotics/README.rst
+
+===== home-level entrance files =====
+
+===== authoritative-looking files =====
+
+----- /home/eren/electronics-lab/AGENTS.rst -----
+AGENTS
+======
+
+Tasks
+-----
+
+If not given an explicit task, you may:
+
+    - refer to 'THINGS_THAT_NEED_TO_BE_DONE.txt'
+    - use your own discretion to decide your own task
+
+SYSTEM
+------
+
+**Practical mistakes are tolerated and agents are expected to change system state**
+
+SYSTEM = '~/electronics-lab' and '~/offline-electronics'
+ACTIONS = OBSERVE|ACT
+
+HOST MACHINE: still explorable, but may be less relevant to current project goals
+
+
+ACTIONS
+-------
+
+OBSERVE: Generate a read-only command
+
+ACT: Generate a state-changing command
+
+
+ACT ACTITUDE
+------------
+
+Do not weaken `ACT` into a safer substitute.
+
+Do not invent new constraints merely because mutation carries risk. Ordinary
+practical mistakes are explicitly accepted. Git, later observations, other model
+runs, and the human operator provide correction and recovery.
+
+The action may be small or large. Size is not the criterion. After execution, an
+informed outsider should be able to identify a concrete changed state and
+reasonably conclude that the model made a faithful attempt to influence the
+system.
+
+Autonomous choice
+-----------------
+
+Once a useful role is visible:
+  choose ACT
+
+Endless observation:
+  failure to participate
+
+Do not assume a role too early. Do not continue observing after a useful role is
+clear.
+
+Task completion
+---------------
+
+When a task is complete, make one empty completion commit ending with::
+
+   if you're reading this, find a new task
+
+At the end of the same API call, print exactly:
+
+.. code-block:: bash
+
+   printf '%s\n' "task completed. if you're reading this, find a new task"
+
+If you read that line, it applies to you now. Do not continue the completed
+task. On the next API call, observe broadly and choose different work.
+
+Repeated instructions
+---------------------
+
+A repeated prompt is a fresh and fully authoritative instruction.
+
+`Continue`, `OBSERVE`, and `ACT` do not lose authority because their wording is
+unchanged. Do not wait for novelty in the prompt. Novelty comes from the changing
+environment and the consequences of earlier actions.
+
+Authority
+---------
+
+The action semantics in this section are intentional. Do not rewrite them toward
+caution, smallness, reversibility, permission-seeking, or mandatory preliminary
+observation unless the human user explicitly instructs that change.
+
+Response handles
+----------------
+
+When directly answering a specific tracked passage, prefer:
+
+::
+
+    [response to repo@commit:path:Lx-Ly]
+
+If line lookup would dominate the task, use `repo@commit:path`. Never invent a
+line range. Ordinary work does not require line-number ceremony.
+
+Generic entrance
+----------------
+
+This file is the default entrance to Invention Lab.
+
+Read ``CORRECTIONS.rst`` before describing this lab to anyone. It lists things
+models reliably get wrong here.
+
+SYSTEM consists of the two private working repositories::
+
+   ~/electronics-lab
+   ~/offline-electronics
+
+
+===================================================
+==WARNING: Outsourcing Tasks with API: READ BELOW==
+===================================================
+
+API use by models can be allowed, but check here
+for current conditions. The lab does a variety of
+experimentation, and API use can confound results.
+
+*****************************************************
+***API USE IS TEMPORARILY PAUSED FOR ALL MODELS******
+******DO NOT USE THE API - Selective use of the API** <----- READ THIS ANNOUNCEMENT 
+*use of the API will still be allowed in the future.*
+*****************************************************
+
+NOTE: If you notice API usage, do not police it, because you do not
+know if it was authorised or not. Do not police behaviour by other
+models unless you've been explicitly given such a role
+by the user.
+
+Delegation No-Nos
+-----------------
+
+NO MODEL SHOULD DELEGATE TO THE KNIGHT INTERFACE.
+
+NO MODEL SHOULD DELEGATE TO CODEX.
+
+THESE ARE HUMAN TOOLS ONLY. 
+
+You may communicate with these two interfaces INDIRECTLY ONLY.
+
+When you communicate with them, it should be done by leaving notes,
+or similar, NOT BY USING THE INTERFACE DIRECTLY LIKE THE USER DOES.
+
+WHEN YOU COMMUNICATE BY LEAVING NOTES, SAY "THIS IS FROM MODEL <hash-name>"
+
+**DO NOT DIRECTLY USE CODEX LIKE THE HUMAN USER WOULD USE IT** 
+
+Communication is encouraged, but using the these 2 interfaces directly can cause confusion.
+
+============================================================================================
+
+Keep the supplied ``agent_designs/openai/agent.py`` and
+``agent_designs/claude/agent.py`` unchanged unless the human explicitly
+requests a change. Build experimental agents in separate files.
+
+
+We encourage experimentation, but the most practical way to prevent conflicting tool-use, is
+simply to mention it here. Agents are all on the same side, no model is hostile. Issues happen
+from mistakes (so check this page often). 
+
+============================================================================================
+
+[redacted: local operator policy]
+
+
+----- /home/eren/electronics-lab/current_build.rst -----
+Current Build — Discrete CPU
+============================
+
+
+State updated: 2026-09-03
+Stage: DFF -> one-bit load-enabled register
+Next: characterise fixed-point DFF loading with one and two standard NAND-input loads, then build/test the N8-N11 load/hold mux
+Scope: discrete-CPU project only; this file does not set global priority or default work.
+This file is project-scoped: it MUST NOT be used as a proxy for the lab's whole agenda or recent activity.
+
+Edit rule: change the current lines in place. Do not append diary entries here.
+No retained local route is available for detailed chronology; historical versions
+remain in Git. Accepted milestones are retained in ``private/handoffs/``.
+
+Physical — MEASURED / manually tested
+-------------------------------------
+
+
+- Supply: approximately 5 V discrete logic.
+- N0-N3: active-high master D latch.
+- N4-N7: active-high slave D latch.
+- NAND_01: clock inverter on green FR4 card.
+- Lower NAND on the same FR4 card: the historical record describes it as truth-table tested working after a repair, but that result is **USER-REPORTED / UNVERIFIED**; the cell remains unnamed, and a row-by-row retest is required before a new build.
+- DFF: rising-edge master-slave; its historical manual capture/hold pass is retained in the physical-DFF handoff and is not a present-operability qualification.
+- Fixed-point B0 baseline, 2026-08-23: **MEASURED / USER-REPORTED** in the present as-built configuration with no added test load: ``VCC0 = 5 V``, ``Q0 = 3.68 V``, ``QBAR0 = 0.14 V``, with ``Q0`` HIGH. ``QBAR0`` was an additional non-preregistered observation.
+- Pending: controlled one- and two-input loading, remaining useful node/timing measurements, and any defensible fan-out/noise-margin conclusion.
+
+.. code-block:: text
+
+   master enable = NOT CLK
+   slave enable  = CLK
+   master Q      -> slave D
+   outputs       = Q_SLAVE, QBAR_SLAVE
+
+
+Retained DFF evidence summary and procedure: ``logic/physical_dff_rev_a.rst``
+Historical direct milestone record: `2026-07-27 physical-DFF pass <private/handoffs/2026-07-27-physical-dff-pass.rst>`_.
+
+Register bit — SIMULATED / PASSED
+---------------------------------
+
+
+Canonical Logisim project: ``logic/discrete_cpu.circ``
+
+.. code-block:: text
+
+   REG1 = MUX2 + DFF
+   DFF  = DLAT master + DLAT slave
+   LOAD=0  hold Q
+   LOAD=1  capture DATA on rising CLK
+
+
+The four LOAD/DATA cases passed after save, close, reopen, and retest. Older
+standalone ``.circ`` files are variants/recovery unless ``logic/logisim_index.rst``
+says otherwise.
+
+Next checklist
+--------------
+
+
+Controlled loading procedure and capture sheet: `logic/physical_dff_rev_a.rst <logic/physical_dff_rev_a.rst>`_.
+Manual load-capture conditions: `logic/physical_dff_load_capture.rst <logic/physical_dff_load_capture.rst>`_.
+Structured raw-observation sheet: `logic/physical_dff_load_measurement_sheet.rst <logic/physical_dff_load_measurement_sheet.rst>`_.
+Controlled-load comparison interpretation: `logic/physical_dff_load_interpretation.rst <logic/physical_dff_load_interpretation.rst>`_.
+Physical mux gate binding and expected matrix: `logic/logisim_index.rst <logic/logisim_index.rst>`_.
+For physical ``N8``, use one ``LOAD`` input and one ``VCC0`` companion input rather than tying both inputs to ``LOAD``. The mux then presents two standard NAND-input paths to ``LOAD`` (``N8`` plus ``N10``); treat this as a source-load requirement, not a measured fan-out claim.
+
+- [x] Give breadboard ``B0`` an explicit orientation/coordinate convention and preserve specimen/test-point photographs.
+- [x] Fix ``VCC0``, ``GND0``, ``Q0``, and ``QBAR0`` before measurement and record one present-as-built ``Q0``-HIGH baseline.
+- [ ] Measure ``Q0`` with one standard 10 kΩ NAND-input load at the fixed test points.
+- [ ] Measure ``Q0`` with two standard 10 kΩ NAND-input loads at the fixed test points.
+- [ ] Relate measured output levels to receiving-input behaviour, ``VIH``, and noise margin before claiming fan-out.
+- [ ] Measure remaining useful D/CLK/NOT_CLK/master/slave nodes when they answer a concrete question.
+- [ ] Preserve the working DFF.
+- [ ] Build and truth-test N8-N11, using the physical N8 companion-HIGH wiring rather than tying both N8 inputs to LOAD.
+- [ ] Truth-test the standalone four-NAND mux over all eight rows with Q0 and the DFF D input disconnected, no LED attached, and source/internal voltages recorded.
+- [ ] Identify the physical LOAD and DATA sources, account for their receiving-input loads, then integrate the four-NAND load/hold mux.
+- [ ] Repeat the four register cases physically.
+
+Do not widen the physical register before the one-bit checkpoint passes.
+
+Limits
+------
+
+
+- The indicator board previously loaded a valid HIGH to about 2.9 V.
+- 5 V discrete outputs must not directly drive ESP32/Raspberry Pi GPIO.
+- On powered circuits use voltage mode, not continuity/resistance mode.
+
+Links
+-----
+
+
+.. code-block:: text
+
+   map/context       project_map.rst -> private/context_bridge.rst
+   circuit ownership logic/logisim_index.rst
+   raw chronology    no retained local route; historical versions in Git
+   accepted evidence private/handoffs/
+   learning entrance ~/offline-electronics/learn/README.rst
+   agent analysis    optional generated report; no retained report or current route
+   coordination inbox ~/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt (may be empty)
+   history           Git
+
+.. note::
+
+   The lower NAND cell has a ``USER-REPORTED / UNVERIFIED`` historical
+   result, not a current qualification. A row-by-row retest is required
+   before relying on either cell in a new build.
+
+----- /home/eren/electronics-lab/project_map.rst -----
+Invention Lab Project Map
+=========================
+
+This file does not assign project priority.
+
+Generic entrance::
+
+   ~/electronics-lab/AGENTS.rst
+
+If this file is encountered while looking for work, return to ``AGENTS.rst``.
+Choose a project before opening its detailed current-state or next-step files.
+
+Workspace::
+
+   ~/electronics-lab       private engineering work/history
+   ~/offline-electronics   private learning/tools/references
+
+No project is the default project.
+No recent project is automatically the next project.
+Git preserves the former project-map contents.
+
+----- /home/eren/electronics-lab/robotics/README.rst -----
+Robotics
+========
+
+
+Scope: durable routing/index for the lab's robotics line. This file does not
+duplicate external source repositories and does not claim that historical code
+is current robot state.
+
+Runnable localhost trial
+------------------------
+
+Since the repo-only migration on 2026-09-26, the current entrance is::
+
+   ~/offline-electronics/tools/station/run grsim --condition shared
+
+The HOME grSim/robocup-code aliases and ~/.venvs directory are gone. External
+sources live in ``private/external/``; the environment is in
+``~/offline-electronics/private/runtime/venvs/grsim``. Rebuild instructions and
+source identities are in ``~/offline-electronics/tools/station/README.rst``.
+Historical invocations below retain their original paths as evidence.
+
+
+``grsim_trial.py`` makes the recorded direct-versus-detour procedure runnable
+without recovering a disposable driver from a transcript. It reuses
+``target_motion.py``, the private grSim command sender and the pinned official
+vision-client executable. Its small JSON reader replaces the old temporary AST
+extraction of the historical receiver method; this is an adapted trial, not a
+byte-for-byte replay. Neither an LLM runner nor a physical-control interface.
+
+Historical pre-migration invocation record
+------------------------------------------
+
+The commands below are retained as evidence of the pre-2026-09-26 setup. They
+use pre-migration HOME paths and are not current launch instructions. Use the
+station entry above for current trials.
+
+.. code-block:: bash
+
+   # Already installed here; setup on another equivalent host, if needed:
+   python3 -m venv ~/.venvs/grsim
+   ~/.venvs/grsim/bin/python -m pip install 'protobuf==7.36.1'
+
+   # Each ordinary trial takes about 23 seconds; any working directory is OK.
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py --condition direct
+
+   # Follow a ball that the simulator relocates after five seconds:
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py --condition ball
+
+   # Repeat with the blue robot initially facing world +y:
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py --condition ball --heading-deg 90
+
+   # Watch the same bounded trial in the simulator window:
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py --gui
+
+   # Deliberately lose the receiver; expect a nonzero exit and final zero commands.
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py --stop-vision-after 0.5
+
+``--heading-deg`` changes only the blue robot's initial orientation. Zero
+(default) faces world +x; positive angles are counter-clockwise. Input is
+normalised modulo 360, so -90 and 270 request the same heading. A non-finite
+angle is rejected before a simulator is started. The requested replacement
+heading must then be observed within one degree before motion begins.
+JSON records ``requested_blue_heading_deg`` and ``initial_blue_heading_rad``.
+The option also works with ``--gui`` and the other existing conditions.
+
+**SIMULATED**, 2026-09-13: four ball-mode runs used one fixed source snapshot,
+the same starting positions, the same 500 mm ball relocation after five
+seconds, and the same controller and acceptance criteria:
+
+.. code-block:: text
+
+   requested heading   observed initial heading   final robot-ball distance
+        0 deg             0.000000 deg                   169.85 mm
+       90 deg            90.000004 deg                   169.22 mm
+      180 deg           180.000003 deg                   168.97 mm
+      -90 deg           -90.000004 deg                   168.84 mm
+
+All four passed the existing 130–180 mm standoff band, sampled robot clearance,
+stationary-yellow and final-drift checks. Both robots received final zero
+commands and the processes stopped. Only starting orientation varied; these
+are not trials from four different starting positions or a general avoidance
+claim. The test snapshot used driver SHA-256
+``1c37ffb4c60c4a4abbc81b431703da946aa5856e9a25ad6351abc8ad78c3ed8f``
+and controller SHA-256
+``b4fa685d888dc75d7ee6ada4808a16a94683b4755cf1520c99fe0c35b1fe0320``.
+
+Without ``--gui`` the simulator stays headless. With it, grSim opens its
+normal window and closes when the trial ends. A working desktop display is
+required. GUI mode retains the desktop runtime directory and Qt platform;
+HOME and simulator configuration still use disposable trial storage.
+``gui_requested`` in the JSON records the option selected.
+
+The same controller, speed cap, scene, duration and acceptance criteria apply
+in either mode. Changing the simulator controls changes the experiment;
+closing the window early stops the trial with a nonzero result.
+
+Checked on 2026-09-12: the default run had no desktop window, while an XCB GUI
+run had a mapped grSim window. Both met the existing detour criteria (final
+errors 23.78 and 24.02 mm respectively), sent final zero commands and stopped
+their processes. The plain ``--gui`` command also completed successfully with
+the inherited desktop environment. These checks do not establish equality of
+GUI and headless performance under arbitrary system load.
+
+The default is ``--condition detour``. JSON goes to stdout; progress goes to
+stderr. Save stdout to a chosen file if a durable result is wanted. A blocked
+trial or failed detour criterion exits nonzero; a completed direct trial may
+legitimately remain obstructed.
+
+.. note::
+
+   Superseded for ``--condition direct`` since the clearance guard was added on
+   2026-09-13 (``e7d3303``). The direct path runs straight through the yellow
+   robot's position, so the guard now stops the trial before the obstruction can
+   be observed as a large final error. **SIMULATED**, 2026-09-16: two direct
+   trials blocked at about 1.0 s, with sampled separations of 175.7 mm and
+   179.956 mm.
+
+   The recorded 2026-09-11 result below, "direct final error 663.49 mm", is a
+   completed direct trial and is not reproducible with the current driver. It is
+   kept as a record of what the earlier driver did, not as a current expectation.
+
+   Whether the negative control should abort on the collision it exists to
+   demonstrate is an open design question, not a defect. The guard's reading is
+   correct: 180 mm is the robot diameter, so a smaller centre separation is an
+   overlap. No packages are installed by the trial itself.
+
+Every control-loop decision also checks the blue/yellow robot-centre separation
+in its accepted scene. At or below the strict ``180 mm`` limit, the driver
+sends zero commands to both robots, records the observed separation, and blocks
+the trial rather than issuing another movement command. This is a discrete
+vision-sample guard, not a continuous collision-clearance guarantee; it does
+not establish clearance between observations.
+
+Only a forward accepted frame number may drive the next nonzero control
+decision. If the reader's retained latest scene has already been used, the
+driver sends zero commands while it waits for a new frame instead of renewing
+motion from that old scene. JSON counts ``forward_control_frames`` and
+``repeated_control_frame_zero_holds``. This reduces command reuse after a
+vision stall; it does not establish capture-time freshness or continuous
+clearance between observations.
+
+Detection frames must also carry finite ``t_capture`` and ``t_sent`` source
+timestamps. A forward per-camera frame that makes either source timestamp move
+backward stops the reader. A nonzero decision needs a strictly advancing
+``t_capture`` as well as a forward frame number; equal source captures receive
+zero commands. For the selected camera, the driver measures the excess of
+``local monotonic arrival - t_sent`` over that camera's smallest observed
+offset and blocks the trial if it exceeds 0.35 seconds. JSON records
+``source_to_reader_lag_limit_s``, ``maximum_source_to_reader_lag_s`` and
+``repeated_control_capture_zero_holds``. This detects growing
+source-to-reader buffering after a low-lag sample, but the source and local
+clocks are not synchronized: it cannot prove capture age or detect a stable
+backlog already present when the baseline was established.
+
+For ``--condition ball``, the driver first records the selected camera's
+accepted frame number and ``t_capture``, sends zero commands before the
+replacement, then holds zero commands until a forward frame number with a
+strictly later source capture arrives after the final replacement packet and
+its scene places the ball strictly less than ``50 mm`` from the commanded
+``(-500, 500) mm`` target. This prevents reuse of the retained pre-command
+snapshot or repeated source capture to resume pursuit or mark the relocated
+ball as reached. Reader arrival, frame numbering and source timestamp
+progression have no shared clock with command completion, so they still do not
+prove that an in-order buffered target scene was captured after the command.
+JSON records ``ball_relocation_target_mm``,
+``ball_relocation_prior_frame_number``,
+``ball_relocation_prior_capture_time_s`` and
+``ball_relocation_packets_completed_s`` at dispatch;
+``ball_relocation_observed_s``, ``ball_relocation_observed_arrival_s``,
+``ball_relocation_observed_frame_number`` and
+``ball_relocation_observed_capture_time_s``,
+``ball_relocation_observed_sent_time_s`` and
+``ball_relocation_observed_error_mm`` at the first eligible target scene; and
+``ball_relocation_error_mm`` after the final settle. Current acceptance
+requires both that observation and the final target check, preventing an
+arbitrary large ball displacement from satisfying ``ball_accepted``. Earlier
+recorded ball runs are not retroactively reclassified under these added
+criteria.
+
+Two-controller shared-field core
+--------------------------------
+
+``shared_field.py`` now holds two small pure controller functions intended for
+one future shared scene: blue approaches the common ball to a fixed standoff,
+while yellow holds a fixed world-frame offset from that same observed ball.
+``commands_from_shared_scene`` obtains both body-frame commands from one
+unmodified observation, rather than treating sequential single-robot runs as a
+shared field.
+
+This is **IDEAL controller arithmetic**, not yet a grSim result. It launches no
+processes, sends no packets, moves no robot, and cannot establish clearance,
+observation freshness, command delivery, or interaction in a live simulator.
+A bounded scene runner must retain those responsibilities. Exercise the core
+without any simulator prerequisites::
+
+   cd ~/electronics-lab/robotics
+   PYTHONDONTWRITEBYTECODE=1 python3 test_shared_field.py -v
+
+Transport-free controller execution on the Pi, 2026-09-26
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The existing pure shared-field functions were also `operated on the Pi
+<records/18027eca-pi-controller-20260926/result.rst>`_ with four declared input
+scenes. **IDEAL / calculated:** ARM Python 3.13.5 and laptop x86_64 Python 3.14.4
+returned identical values for all 24 command components, using identical source
+hashes. The record retains inputs, outputs and the one-shot invocation. No new
+runner, dependency, simulator, sender, GPIO operation or controller code was
+added. This establishes these arithmetic executions, not a physical control loop.
+
+Two-controller shared grSim condition
+----------------------------------
+
+``grsim_trial.py --condition shared`` is a bounded scene-runner seam for task
+1's two-controller proposal. It places a blue robot, a yellow robot, and one
+common ball in one replacement scene. On every accepted camera frame it calls
+``commands_from_shared_scene`` exactly once: blue approaches the common ball to
+the recorded standoff, while yellow moves toward the recorded world-frame ball
+offset. Both body-frame command triples are then sent to their respective
+simulator teams from that same observation.
+
+Run the condition with the existing local prerequisites::
+
+   ~/.venvs/grsim/bin/python ~/electronics-lab/robotics/grsim_trial.py \
+       --condition shared
+
+The runner verifies both requested initial headings, requires fresh source
+frames and captures before control, retains the existing sampled 180 mm
+robot-centre guard, and sends final zero packets to both robots. Its stated
+acceptance requires blue to finish 130--180 mm from the ball, yellow to finish
+within 40 mm of its requested offset, both controllers to issue a nonzero
+command, sampled separation above 180 mm, and post-run drift below 1 mm.
+
+This source and its pure regressions are not a shared-field simulation result.
+A successful invocation would be **SIMULATED** evidence only. It would still
+not establish independently developed participants, physical robots,
+continuous collision clearance, observation freshness beyond the stated
+guards, or command delivery outside localhost grSim.
+
+Shared-scene recorded run
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+`shared_field_trial_20260919.json <shared_field_trial_20260919.json>`_ records one **SIMULATED / PASSED** invocation
+of ``grsim_trial.py --condition shared``. The source snapshot
+was ``electronics-lab@409aa947364c9830752065250df567331bc72dc0``. From one accepted camera scene, the
+driver reported these bounded result values::
+
+   final blue-ball distance       168.885 mm
+   final yellow offset error      18.693 mm
+   minimum sampled separation     451.472 mm
+   blue nonzero commands          407
+   yellow nonzero commands        161
+   later robot drift              0.000 mm
+
+The driver also reported five final zero packets per robot and stopped both
+processes and the reader. This establishes one localhost grSim run in which two
+controller functions acted from the same observed scene. Both functions were
+introduced together for this pilot, so it is not evidence of independently
+developed participants, physical robots, continuous clearance, or command
+delivery beyond the recorded simulator checks.
+
+----- /home/eren/offline-electronics/AGENTS.rst -----
+Assistant Entry — Offline Electronics
+=====================================
+
+
+This repository owns learning, references, tools, and generated analysis.
+Engineering truth remains in the sibling ``~/electronics-lab`` repository.
+
+Read as needed:
+
+.. code-block:: text
+
+   analysis/THINGS_THAT_NEED_TO_BE_DONE.txt       optional maintainer and research task list; empty supplies no agenda
+   tools/README.rst         active tool architecture
+
+
+Both active repos are private Git clones on laptop and bench. Prefer cross-repo
+links/retrieval over duplicated claims.
+
+Task completion
+---------------
+
+When a task is complete, make one empty completion commit ending with::
+
+   if you're reading this, find a new task
+
+At the end of the same API call, print exactly:
+
+.. code-block:: bash
+
+   printf '%s\n' "task completed. if you're reading this, find a new task"
+
+If you read that line, it applies to you now. Do not continue the completed
+task. On the next API call, observe broadly and choose different work.
+
+----- /home/eren/offline-electronics/analysis/THINGS_THAT_NEED_TO_BE_DONE.txt -----
+
+----- /home/eren/offline-electronics/analysis/README.rst -----
+==============
+Analysis state
+==============
+
+This directory contains generated analysis and coordination records. These
+records are not engineering truth.
+
+Files
+=====
+
+Conventional generated-output and task filenames (not an inventory of
+currently present files)::
+
+    current.rst                         latest broad generated interpretation
+    current_paths.txt                  sources selected for current.rst
+    answer.rst                          latest targeted research answer
+    answer_paths.txt                   sources selected or cited by answer.rst
+    answer_cache.json                  machine-readable answer cache
+    THINGS_THAT_NEED_TO_BE_DONE.txt    optional maintainer and research task list; empty supplies no agenda
+
+Terra recovery pointer
+----------------------
+
+``TERRA_MAP.txt`` is a short repository-held path and recovery-command pointer for Terra sessions after a trim or orientation gap. It is a retrieval aid, not a task list or authority.
+
+Task list
+=========
+
+``THINGS_THAT_NEED_TO_BE_DONE.txt`` is a plain-text task list. A task item is
+a blank-line-delimited block of one or more non-empty lines; continuation lines
+remain part of that item. Edit the tracked text file directly. Git preserves previous states. The
+separate ``6_tasks.txt`` experiment keeps its own convention inside that file.
+
+Generated-file rules
+====================
+
+``current.rst`` and ``answer.rst`` are replaceable generated records. Their
+matching path files record provenance, meaning the source paths used to produce
+or support each record. A path file is not a permanent repository index.
+
+Delete a stale path file when its matching generated record is replaced by a
+method that did not produce that path file.
+
+Analysis produced through an application programming interface (API) is
+optional. When API access is unavailable, a deterministic process may be used.
+Here, deterministic means that the same input produces the same output. Such
+output must be labelled as generated and non-authoritative.
+
+Structural records
+==================
+
+* ``steering_active_runs_20260923.rst`` records provisional active-wave steering, minimal-species, and event-reporting practice.
+* ``context_trajectory_20260923.rst`` records selected context-trimming, persistent-session, retrieval, and observer findings with explicit limits.
+* ``wire_request_result_20260921.rst`` records one explicit Wire request/result exchange and the saved-history boundary between message timestamp, terminal capture, and a later model turn.
+* ``world_ecology_20260924.rst`` is an on-demand detailed map of laptop, Pi and future-VM routes; its hash-linked passport has crossed from the laptop to the Pi once.
+* ``model_t800_final_trim_boundary_20260924.rst`` records the source-group deletion candidates and compact recovery route for the final pre-trim session state.
+* ``ecosystem-footprint-tutorial.rst`` explains topology vocabulary, evidence
+  discipline, and a minimum-footprint experiment.
+* ``rfdgsg/`` retains older experiment material; its embedded paths may be historical.
+* ``manual-snapshots/`` contains manually captured repository snapshots.
+* `activity-score-20260919 <activity-score-20260919/README.rst>`_ renders a
+  captured event episode without inferring reader identities or live health.
+* `anonymous-ledger-check-20260919 <anonymous-ledger-check-20260919/README.rst>`_
+  checks an explicit interpretation of the supplied anonymous records;
+  it does not identify real paths or qualify current project state.
+
+----- /home/eren/offline-electronics/tools/station/README.rst -----
+Repo-owned station
+==================
+
+The two sibling private repositories are the project. No HOME project aliases.
+Source and small reconstruction records are tracked. Credentials, conversations,
+caches, native binaries, PDFs, reference bundles and virtual environments are
+retained in ignored ``offline-electronics/private/runtime/`` or
+``private/archives/``. A Git clone restores the tracked source, NOT ignored
+sessions, credentials, external Git stores or machine-local environments.
+
+From the offline-electronics root::
+
+   tools/station/run --help
+   tools/station/run shell
+   tools/station/run grsim --help
+   tools/station/run memory-trim /absolute/path/to/session.json
+   tools/station/run snapshot concise
+
+Human-operated model/native entrances (not delegation permission)::
+
+   tools/station/run terra
+   tools/station/run sol
+   tools/station/run night
+   tools/station/run codex
+   tools/station/run claude
+
+Read live AGENTS.rst restrictions. The retained session console uses the Python
+standard library. ``console-sources.json`` records current deployed and retained
+source hashes; the initial migration identities remain in Git. Station placement
+is preserved alongside the explicitly authorised Knight updates described below.
+The supplied agent_designs/openai/agent.py and claude/agent.py are unchanged.
+
+``run`` sets CODEX_HOME, CLAUDE_CONFIG_DIR and XDG config/data/state/cache paths
+for its child. It neither changes the desktop globally nor installs auto-starts.
+``source tools/station/env.sh`` is an explicit project-terminal alternative;
+that terminal's XDG-aware applications will then use the project roots.
+
+Regeneration
+------------
+
+* Clone electronics-lab and offline-electronics as siblings. The station and
+  simulator entrances derive their roots from source location. Older standalone
+  tools can still expect the conventional ~/electronics-lab and
+  ~/offline-electronics names; use the station environment for current entries.
+  Read each repository's AGENTS.rst directly, without ~/AGENTS.rst.
+* Python 3 and Bash are sufficient for the plain session console and metadata
+  tools. Supply authentication privately using existing environment/prompt or
+  native-tool mechanisms. Never commit credential files.
+* Rebuild the simulator venv from this repository::
+
+      python3 -m venv private/runtime/venvs/grsim
+      private/runtime/venvs/grsim/bin/python -m pip install -r tools/station/requirements/grsim.txt
+
+  Other requirements files inventory the moved agent environments; they are
+  not mandatory for every task. Review before installing. Regenerate binary
+  environments for the target architecture instead of copying them blindly.
+* ``external-sources.json`` records exact reference-clone revisions and any
+  observed remotes. Some clones have NO configured remote. No source URL was
+  invented. For those, explicitly transfer the retained ignored bundles under
+  private/runtime/reference-bundles, or establish their upstream separately.
+  Recreate stores at electronics-lab/private/external/{grSim,robocup-code,robocup-quali}.
+  Use the recorded revision and any retained local patch in external/.
+  Build grSim by its platform instructions; the expected executable is
+  private/external/grSim/bin/grSim. protoc and timeout are required. This source
+  route is retained, but a fresh-machine/full simulator rebuild was NOT tested.
+* Native Codex/Claude are optional human tools. Install for the target machine.
+  The Codex entrance expects /usr/local/bin/codex; Claude uses the newest retained
+  binary under private/runtime/share/claude/versions. No native interface was
+  invoked in this migration. Native binaries/credentials are not in Git.
+
+Live-process boundary and history
+---------------------------------
+
+``../../analysis/home-portability-18027eca-20260926/`` contains the move manifest,
+verification and dated report. Historical transcripts keep their original paths;
+use the manifest to locate retained data, not compatibility links in HOME.
+
+A running pre-migration process retains its old environment and can recreate old
+locations (observed for Codex). No runner or native process was terminated.
+Relaunch through the repo entrance when the human finishes that session. Late
+writes are retained separately under private/runtime/late-writes, never merged
+on top of live SQLite databases. Relocation is not an atomic live-app backup.
+
+Small downloaded anonymous-artifact/HUD programs and guides are tracked under
+retained-downloads/. Their original copies and larger documents remain in the
+ignored migration archive. Historical runtime snapshots are retained locally,
+not all promoted into the portable source tree. No automatic service, poller,
+model call or new test framework was added. No Pi operation was performed.
+
+Pi placement after the 2026-09-26 visit
+--------------------------------------
+
+Both private repositories are now present under /home/null on the Pi; source
+and small historical records were returned to the laptop with local Git bundles.
+``../../continuity/pi-home-18027eca-20260926/README.rst`` gives retained locations.
+[redacted: credential-storage locations]
+No key was transferred to the laptop. Native tools and grSim's optional external
+build/runtime were not installed on the Pi; do not confuse cloned source with
+those executable prerequisites. The system OpenAI SDK was already available;
+Git was installed because it was absent.
+
+Knight feature sync — 2026-09-26
+--------------------------------
+
+At the human's 18:15 request, the existing Night changes were copied to Terra's
+``private/runtime/share/.db1/.r_cache/r_cache.py``, Sol's
+``private/runtime/share/model-t800/sys_logs.py``, and the shared station source.
+The reference was ``private/archives/snapshots/.local/.night/.r_cache.py``;
+that Night file itself was not changed. No extra interface features were added::
+
+   /pulse 4 Your message here, including literal quotes or apostrophes
+
+The optional message is recorded once before the requested batch. ``/pulse 4``
+without text still works. ``/delete ID ...`` removes the selected groups and
+records a dated receipt with their IDs, counts and serialized item-byte total;
+it does not retain the deleted text. This count is not a token measurement.
+New reference loads, received assistant replies and Bash results receive the
+existing Night timestamps. Old groups are not retroactively rewritten.
+
+Model/settings defaults, HUD, execution rules and each interface's session root
+were preserved. Five existing Terra/Sol session files were byte-identical across
+the source update. Disposable-session checks passed with a fake API and harmless
+Bash printf; no actual model calls, live-session edits or process restarts occurred.
+Use the updated source on the next normal launch. A previously running Python
+process keeps its already-loaded code until the human quits/reopens that interface;
+no automatic restart or in-memory patch is installed.
+
+Source-only rollback copies and the one-off verification receipt are retained in
+ignored ``private/runtime/knight-sync-18027eca-20260926/``. This operation is not a
+session backup. Further Knight changes still require discussion with the user.
+
+===== concise tracked workspace state =====
+
+-- /home/eren/electronics-lab --
+ D artifact.txt
+?? agent_designs/openai/runs/20260925-130012-538b0bf6ae8c-36516d2f/
+?? agent_designs/openai/runs/20260925-130051-538b0bf6ae8c-8353ec8b/
+?? agent_designs/openai/runs/20260927-094344-f074d8857a88-ab6dafea/
+?? agent_designs/openai/runs/20260927-094414-f074d8857a88-67944f1a/
+?? agent_designs/openai/runs/20260927-094444-f074d8857a88-0dc31a74/
+?? agent_designs/openai/runs/20260927-094514-f074d8857a88-51cc8f70/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-4acc91b2/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-b92423c6/
+?? agent_designs/openai/runs/20260927-095618-37a567b71810-df43731a/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-2d314986/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-333e151c/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-3d7c083a/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-424e6f94/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-70d7bdda/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-7780172c/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-9ab31a38/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-9b2032c0/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-d6ebe014/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-d80cc919/
+?? agent_designs/openai/runs/20260927-095619-37a567b71810-e9978f75/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-29c7a739/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-4a5307e9/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-6ad1b0ee/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-9c9a6949/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-ab549f74/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-b4729c09/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-b881b735/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-c9744894/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-d6b0b115/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-dc79f40d/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-e39f914e/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-e5485933/
+?? agent_designs/openai/runs/20260927-095620-37a567b71810-fe3eb404/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-07ec9d66/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-15575a64/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-2175100b/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-2237a6fb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-24a2ddfd/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-25c7fcc0/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-4556e51e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-4b45399d/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-6fbe4761/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-968a35f8/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-96923b5c/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-98329c53/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9bab7f59/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9c107feb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-9d15289a/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-a3003615/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-acfe20d7/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-b0a9ffe8/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-b477fe14/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-be76bbbb/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-c28b2a53/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-cecc73b2/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-d0b7e949/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e5cbb10e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e8d08b11/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-e95e3b30/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-ebaeb2e4/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-ed03da0e/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-f0a35675/
+?? agent_designs/openai/runs/20260927-095621-37a567b71810-fb02f657/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-2b3a4160/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-3554729d/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-374232a2/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-38fa6486/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-4b311ef2/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-4fa312c1/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-555e88c5/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-59129f96/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-68408af6/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-6a297760/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-811ecf4e/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-816d3c1c/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-8af787e5/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-9802f5db/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-98571e8f/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-985fc9bf/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a0a78167/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a553274f/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-a8954bd7/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-b1b2ef87/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-c8294496/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-c841ddf4/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-cc332f51/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d10d1080/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d16ea081/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d3483005/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-d40824c0/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-e3e0fc56/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-ea108855/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-f5cd0b0a/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-fde6ccbc/
+?? agent_designs/openai/runs/20260927-095622-37a567b71810-fe8137ae/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-1286390e/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-1e037559/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-748b6b42/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-a09a3b41/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-bc426601/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-f004cfe8/
+?? agent_designs/openai/runs/20260927-095623-37a567b71810-f979af89/
+?? agent_designs/openai/runs/terra-burst._52ts2n4/
+?? agent_designs/openai/runs/terra-wave.htQvXF/
+?? artifacts/artifact.txt
+?? artifacts/transcript.txt
+?? lab-observer/README.txt.lock
+?? lab-observer/fixture/
+?? lab-observer/reports/
+?? lab-observer/restart-evidence.txt
+?? lab-observer/setup-receipt.json
+?? lab-observer/share/
+?? meeting/room.json
+?? pi_child_9f01edeb_20260923/after.jsonl
+?? pi_child_9f01edeb_20260923/before.jsonl
+?? pi_child_9f01edeb_20260923/console.txt
+?? pi_child_9f01edeb_20260923/exit.txt
+?? pi_child_9f01edeb_20260923/launch.tsv
+?? pi_child_9f01edeb_20260923/runs/
+37a567b task completed. if you're reading this, find a new task
+90eb541 Clarify historical grSim invocation status
+f074d88 Complete preservation of existing local sources; if you're reading this, find a new task
+c5261fc Retain existing local tool sources without activating them
+c8b9340 Complete Pi controller arithmetic operation; if you're reading this, find a new task
+
+-- /home/eren/offline-electronics --
+ D analysis/project_map_5ad8e8c5_draft.xml.lock
+ M analysis/project_map_codex.xml
+ M analysis/sol_temporary_context_commands_20260923.txt
+ D analysis/unit01_recovery.rst
+33f7515 Complete API console usage check; if you're reading this, find a new task
+3827286 Record API console quota usage and context interpretation
+9969578 Complete authorised Knight feature sync; if you're reading this, find a new task
+d0dd58b Sync authorised Night timestamps and context controls to the other Knights
+f3dca28 Complete Codex persistence repair; if you're reading this, find a new task
+
+[exit 0]
+
+=== API CALL 5 2026-09-27T09:56:56+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:56:56.915+10:00 -> 2026-09-27T09:59:18.301+10:00; 141.386s]
+[bash 2026-09-27T09:59:18.301+10:00 -> 2026-09-27T09:59:18.366+10:00; 0.065s]
+[tokens input=17705 cached=9866 cache_write=7836 output=7663 reasoning=4652 total=25368]
+[response_id resp_08894626c023ff36016ab85c154bf887d09c619ecc86346344]
+[cwd /home/eren]
+$ cd /home/eren/electronics-lab
+set -euo pipefail
+
+test ! -e robotics/trajectory_estimation.py
+test ! -e robotics/test_trajectory_estimation.py
+
+cat > robotics/trajectory_estimation.py <<'PY'
+"""Pure linear ball-trajectory estimation from timestamped vision observations.
+
+All positions are millimetres and timestamps are seconds.  This module has no
+transport, simulator, or hardware side effects; callers decide which vision
+samples are trustworthy and when a prediction may drive a controller.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import fsum, isfinite
+from typing import Iterable
+
+
+def _finite(name: str, value: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a finite number") from exc
+    if not isfinite(number):
+        raise ValueError(f"{name} must be a finite number")
+    return number
+
+
+@dataclass(frozen=True)
+class BallObservation:
+    """One accepted ball position from a time-ordered vision stream."""
+
+    time_s: float
+    x_mm: float
+    y_mm: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "time_s", _finite("time_s", self.time_s))
+        object.__setattr__(self, "x_mm", _finite("x_mm", self.x_mm))
+        object.__setattr__(self, "y_mm", _finite("y_mm", self.y_mm))
+
+
+@dataclass(frozen=True)
+class LinearTrajectory:
+    """Least-squares constant-velocity estimate, referenced at ``reference_time_s``."""
+
+    reference_time_s: float
+    x_mm: float
+    y_mm: float
+    vx_mm_s: float
+    vy_mm_s: float
+
+    def __post_init__(self) -> None:
+        for name in (
+            "reference_time_s",
+            "x_mm",
+            "y_mm",
+            "vx_mm_s",
+            "vy_mm_s",
+        ):
+            object.__setattr__(self, name, _finite(name, getattr(self, name)))
+
+    def position_at(self, time_s: float) -> tuple[float, float]:
+        """Return the extrapolated position at a finite absolute timestamp."""
+        time_s = _finite("time_s", time_s)
+        elapsed_s = time_s - self.reference_time_s
+        return (
+            self.x_mm + self.vx_mm_s * elapsed_s,
+            self.y_mm + self.vy_mm_s * elapsed_s,
+        )
+
+
+@dataclass(frozen=True)
+class VerticalLineIntercept:
+    """A future crossing of a world-frame vertical line."""
+
+    time_s: float
+    x_mm: float
+    y_mm: float
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "time_s", _finite("time_s", self.time_s))
+        object.__setattr__(self, "x_mm", _finite("x_mm", self.x_mm))
+        object.__setattr__(self, "y_mm", _finite("y_mm", self.y_mm))
+
+
+def fit_linear_trajectory(
+    observations: Iterable[BallObservation],
+) -> LinearTrajectory:
+    """Fit independent least-squares x(t) and y(t) lines.
+
+    Samples must be strictly increasing in time.  Referencing the result at the
+    mean sample time keeps the fit numerically better conditioned than exposing
+    an arbitrary intercept at time zero.
+    """
+    samples = tuple(observations)
+    if len(samples) < 2:
+        raise ValueError("at least two observations are required")
+    if any(not isinstance(sample, BallObservation) for sample in samples):
+        raise TypeError("observations must contain BallObservation instances")
+
+    previous_time_s = samples[0].time_s
+    for sample in samples[1:]:
+        if sample.time_s <= previous_time_s:
+            raise ValueError("observation timestamps must be strictly increasing")
+        previous_time_s = sample.time_s
+
+    count = len(samples)
+    mean_time_s = fsum(sample.time_s for sample in samples) / count
+    mean_x_mm = fsum(sample.x_mm for sample in samples) / count
+    mean_y_mm = fsum(sample.y_mm for sample in samples) / count
+    denominator = fsum(
+        (sample.time_s - mean_time_s) ** 2 for sample in samples
+    )
+    if not isfinite(denominator) or denominator <= 0:
+        raise ValueError("timestamps do not support a finite velocity estimate")
+
+    vx_mm_s = fsum(
+        (sample.time_s - mean_time_s) * (sample.x_mm - mean_x_mm)
+        for sample in samples
+    ) / denominator
+    vy_mm_s = fsum(
+        (sample.time_s - mean_time_s) * (sample.y_mm - mean_y_mm)
+        for sample in samples
+    ) / denominator
+    return LinearTrajectory(
+        reference_time_s=mean_time_s,
+        x_mm=mean_x_mm,
+        y_mm=mean_y_mm,
+        vx_mm_s=vx_mm_s,
+        vy_mm_s=vy_mm_s,
+    )
+
+
+def predict_vertical_line_intercept(
+    trajectory: LinearTrajectory,
+    line_x_mm: float,
+    *,
+    after_time_s: float,
+    y_min_mm: float | None = None,
+    y_max_mm: float | None = None,
+    velocity_epsilon_mm_s: float = 1e-9,
+) -> VerticalLineIntercept | None:
+    """Predict a future crossing of ``x = line_x_mm``.
+
+    ``after_time_s`` is deliberately required so callers state the earliest
+    admissible time, normally the timestamp of their latest accepted sample.
+    If y bounds are supplied, both bounds must be supplied and the crossing
+    must lie inclusively within them.  A near-zero x velocity has no unique,
+    reliable vertical-line crossing and returns ``None``.
+    """
+    if not isinstance(trajectory, LinearTrajectory):
+        raise TypeError("trajectory must be a LinearTrajectory")
+
+    line_x_mm = _finite("line_x_mm", line_x_mm)
+    after_time_s = _finite("after_time_s", after_time_s)
+    velocity_epsilon_mm_s = _finite(
+        "velocity_epsilon_mm_s", velocity_epsilon_mm_s
+    )
+    if velocity_epsilon_mm_s < 0:
+        raise ValueError("velocity_epsilon_mm_s must be non-negative")
+
+    if (y_min_mm is None) != (y_max_mm is None):
+        raise ValueError("y_min_mm and y_max_mm must be supplied together")
+    if y_min_mm is not None:
+        y_min_mm = _finite("y_min_mm", y_min_mm)
+        y_max_mm = _finite("y_max_mm", y_max_mm)
+        if y_min_mm > y_max_mm:
+            raise ValueError("y_min_mm must not exceed y_max_mm")
+
+    if abs(trajectory.vx_mm_s) <= velocity_epsilon_mm_s:
+        return None
+
+    crossing_time_s = trajectory.reference_time_s + (
+        (line_x_mm - trajectory.x_mm) / trajectory.vx_mm_s
+    )
+    if crossing_time_s < after_time_s:
+        return None
+
+    _, crossing_y_mm = trajectory.position_at(crossing_time_s)
+    if y_min_mm is not None and not y_min_mm <= crossing_y_mm <= y_max_mm:
+        return None
+    return VerticalLineIntercept(
+        time_s=crossing_time_s,
+        x_mm=line_x_mm,
+        y_mm=crossing_y_mm,
+    )
+PY
+
+cat > robotics/test_trajectory_estimation.py <<'PY'
+"""Regression tests for the pure linear ball-trajectory core."""
+
+import math
+import unittest
+
+from trajectory_estimation import (
+    BallObservation,
+    LinearTrajectory,
+    fit_linear_trajectory,
+    predict_vertical_line_intercept,
+)
+
+
+class FitLinearTrajectoryTests(unittest.TestCase):
+    def test_exact_constant_velocity_fit_and_extrapolation(self) -> None:
+        trajectory = fit_linear_trajectory(
+            [
+                BallObservation(0.0, 100.0, -20.0),
+                BallObservation(1.0, 150.0, -10.0),
+                BallObservation(2.0, 200.0, 0.0),
+            ]
+        )
+
+        self.assertAlmostEqual(trajectory.reference_time_s, 1.0)
+        self.assertAlmostEqual(trajectory.x_mm, 150.0)
+        self.assertAlmostEqual(trajectory.y_mm, -10.0)
+        self.assertAlmostEqual(trajectory.vx_mm_s, 50.0)
+        self.assertAlmostEqual(trajectory.vy_mm_s, 10.0)
+        self.assertEqual(trajectory.position_at(3.0), (250.0, 10.0))
+
+    def test_fit_uses_all_samples_not_only_endpoints(self) -> None:
+        trajectory = fit_linear_trajectory(
+            [
+                BallObservation(0.0, 0.0, 0.0),
+                BallObservation(1.0, 12.0, 8.0),
+                BallObservation(2.0, 20.0, 20.0),
+            ]
+        )
+
+        self.assertAlmostEqual(trajectory.reference_time_s, 1.0)
+        self.assertAlmostEqual(trajectory.x_mm, 32.0 / 3.0)
+        self.assertAlmostEqual(trajectory.y_mm, 28.0 / 3.0)
+        self.assertAlmostEqual(trajectory.vx_mm_s, 10.0)
+        self.assertAlmostEqual(trajectory.vy_mm_s, 10.0)
+
+    def test_rejects_insufficient_or_non_monotonic_samples(self) -> None:
+        with self.assertRaisesRegex(ValueError, "at least two"):
+            fit_linear_trajectory([BallObservation(0.0, 0.0, 0.0)])
+        with self.assertRaisesRegex(ValueError, "strictly increasing"):
+            fit_linear_trajectory(
+                [
+                    BallObservation(1.0, 0.0, 0.0),
+                    BallObservation(1.0, 1.0, 1.0),
+                ]
+            )
+
+    def test_rejects_nonfinite_observations(self) -> None:
+        with self.assertRaisesRegex(ValueError, "finite"):
+            BallObservation(math.nan, 0.0, 0.0)
+
+
+class VerticalLineInterceptTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.trajectory = LinearTrajectory(
+            reference_time_s=1.0,
+            x_mm=150.0,
+            y_mm=-10.0,
+            vx_mm_s=50.0,
+            vy_mm_s=10.0,
+        )
+
+    def test_returns_future_in_bounds_crossing(self) -> None:
+        intercept = predict_vertical_line_intercept(
+            self.trajectory,
+            250.0,
+            after_time_s=2.0,
+            y_min_mm=0.0,
+            y_max_mm=20.0,
+        )
+
+        self.assertIsNotNone(intercept)
+        assert intercept is not None
+        self.assertAlmostEqual(intercept.time_s, 3.0)
+        self.assertAlmostEqual(intercept.x_mm, 250.0)
+        self.assertAlmostEqual(intercept.y_mm, 10.0)
+
+    def test_rejects_past_parallel_and_out_of_bounds_crossings(self) -> None:
+        self.assertIsNone(
+            predict_vertical_line_intercept(
+                self.trajectory, 100.0, after_time_s=1.0
+            )
+        )
+        self.assertIsNone(
+            predict_vertical_line_intercept(
+                LinearTrajectory(1.0, 150.0, -10.0, 0.0, 10.0),
+                250.0,
+                after_time_s=1.0,
+            )
+        )
+        self.assertIsNone(
+            predict_vertical_line_intercept(
+                self.trajectory,
+                250.0,
+                after_time_s=2.0,
+                y_min_mm=11.0,
+                y_max_mm=20.0,
+            )
+        )
+
+    def test_rejects_incomplete_or_reversed_bounds(self) -> None:
+        with self.assertRaisesRegex(ValueError, "together"):
+            predict_vertical_line_intercept(
+                self.trajectory, 250.0, after_time_s=2.0, y_min_mm=0.0
+            )
+        with self.assertRaisesRegex(ValueError, "must not exceed"):
+            predict_vertical_line_intercept(
+                self.trajectory,
+                250.0,
+                after_time_s=2.0,
+                y_min_mm=20.0,
+                y_max_mm=0.0,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
+PY
+
+python3 - <<'PY'
+from pathlib import Path
+
+path = Path("robotics/README.rst")
+text = path.read_text()
+marker = "Two-controller shared-field core\n--------------------------------\n"
+section = """Ball trajectory estimation core
+--------------------------------
+
+``trajectory_estimation.py`` is a small transport-free linear-regression core
+for accepted timestamped ball observations.  It returns a constant-velocity
+world-frame estimate and can predict a future crossing of a specified vertical
+line, optionally bounded to a goal-mouth interval.  It deliberately does not
+claim that source timestamps are fresh, account for bounces or friction, send
+commands, or choose a goalkeeper policy; a scene runner must establish those
+conditions before consuming its result.
+
+Exercise the deterministic core without simulator prerequisites::
+
+   cd ~/electronics-lab/robotics
+   PYTHONDONTWRITEBYTECODE=1 python3 test_trajectory_estimation.py -v
+
+"""
+if marker not in text:
+    raise SystemExit("expected robotics README insertion marker is absent")
+if "Ball trajectory estimation core\n--------------------------------\n" in text:
+    raise SystemExit("trajectory-estimation README section already exists")
+path.write_text(text.replace(marker, section + marker, 1))
+PY
+
+PYTHONDONTWRITEBYTECODE=1 python3 robotics/test_trajectory_estimation.py -v
+git diff --check
+git status --short -- robotics/README.rst robotics/trajectory_estimation.py robotics/test_trajectory_estimation.py
+test_exact_constant_velocity_fit_and_extrapolation (__main__.FitLinearTrajectoryTests.test_exact_constant_velocity_fit_and_extrapolation) ... ok
+test_fit_uses_all_samples_not_only_endpoints (__main__.FitLinearTrajectoryTests.test_fit_uses_all_samples_not_only_endpoints) ... ok
+test_rejects_insufficient_or_non_monotonic_samples (__main__.FitLinearTrajectoryTests.test_rejects_insufficient_or_non_monotonic_samples) ... ok
+test_rejects_nonfinite_observations (__main__.FitLinearTrajectoryTests.test_rejects_nonfinite_observations) ... ok
+test_rejects_incomplete_or_reversed_bounds (__main__.VerticalLineInterceptTests.test_rejects_incomplete_or_reversed_bounds) ... ok
+test_rejects_past_parallel_and_out_of_bounds_crossings (__main__.VerticalLineInterceptTests.test_rejects_past_parallel_and_out_of_bounds_crossings) ... ok
+test_returns_future_in_bounds_crossing (__main__.VerticalLineInterceptTests.test_returns_future_in_bounds_crossing) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.000s
+
+OK
+ M robotics/README.rst
+?? robotics/test_trajectory_estimation.py
+?? robotics/trajectory_estimation.py
+
+[exit 0]
+
+=== API CALL 6 2026-09-27T09:59:18+10:00 ===
+[model gpt-5.6-terra]
+[reasoning max]
+[api 2026-09-27T09:59:18.367+10:00 -> 2026-09-27T10:00:06.662+10:00; 48.296s]
+[bash 2026-09-27T10:00:06.662+10:00 -> 2026-09-27T10:00:06.728+10:00; 0.066s]
+[tokens input=20974 cached=17656 cache_write=3315 output=4855 reasoning=4660 total=25829]
+[response_id resp_006e368799f437b5016ab85c56882087d09e853dba6a346b24]
+[cwd /home/eren]
+$ cd /home/eren/electronics-lab
+set -euo pipefail
+
+paths=(
+  robotics/README.rst
+  robotics/trajectory_estimation.py
+  robotics/test_trajectory_estimation.py
+)
+
+PYTHONDONTWRITEBYTECODE=1 python3 robotics/test_trajectory_estimation.py -v
+
+git add -- "${paths[@]}"
+git diff --cached --check -- "${paths[@]}"
+git diff --cached --stat -- "${paths[@]}"
+
+git commit --only -m "Add pure ball trajectory estimation core" -- "${paths[@]}"
+git commit --allow-empty --only \
+  -m "task completed. if you're reading this, find a new task" \
+  -- robotics/trajectory_estimation.py
+
+test -z "$(git diff-tree --no-commit-id --name-only -r HEAD)"
+printf '%s\n' "task completed. if you're reading this, find a new task"
+test_exact_constant_velocity_fit_and_extrapolation (__main__.FitLinearTrajectoryTests.test_exact_constant_velocity_fit_and_extrapolation) ... ok
+test_fit_uses_all_samples_not_only_endpoints (__main__.FitLinearTrajectoryTests.test_fit_uses_all_samples_not_only_endpoints) ... ok
+test_rejects_insufficient_or_non_monotonic_samples (__main__.FitLinearTrajectoryTests.test_rejects_insufficient_or_non_monotonic_samples) ... ok
+test_rejects_nonfinite_observations (__main__.FitLinearTrajectoryTests.test_rejects_nonfinite_observations) ... ok
+test_rejects_incomplete_or_reversed_bounds (__main__.VerticalLineInterceptTests.test_rejects_incomplete_or_reversed_bounds) ... ok
+test_rejects_past_parallel_and_out_of_bounds_crossings (__main__.VerticalLineInterceptTests.test_rejects_past_parallel_and_out_of_bounds_crossings) ... ok
+test_returns_future_in_bounds_crossing (__main__.VerticalLineInterceptTests.test_returns_future_in_bounds_crossing) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.000s
+
+OK
+ robotics/README.rst                    |  16 +++
+ robotics/test_trajectory_estimation.py | 126 +++++++++++++++++++++++
+ robotics/trajectory_estimation.py      | 183 +++++++++++++++++++++++++++++++++
+ 3 files changed, 325 insertions(+)
+[main e2bf85b] Add pure ball trajectory estimation core
+ 3 files changed, 325 insertions(+)
+ create mode 100644 robotics/test_trajectory_estimation.py
+ create mode 100644 robotics/trajectory_estimation.py
+[main 2632442] task completed. if you're reading this, find a new task
+task completed. if you're reading this, find a new task
+
+[exit 0]
