@@ -48,7 +48,7 @@ cwd:/home/demo
 
 one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.   
 
-### below is the shape of its hippocampus
+### the shape of its hippocampus (its context history)
 
 agent-name: finance · 1,657 api-calls · 845 of 2,457 retained entries on
 
