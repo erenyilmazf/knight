@@ -110,7 +110,9 @@ Recorded: 2026-10-11T07:45:03.838+11:00
 
 [agent.py logs](docs/short-runs.md) · [install knight](#install-once)
 
-## agents with no task
+## agents without a task
+
+### the little known problem
 
 drop an llm onto a random island with no prompt, what will it do?
 
