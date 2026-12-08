@@ -18,7 +18,7 @@ two wrappers. knight.py and agent.py.
 
 ![grSim field observation](docs/grsim-field.png)
 
-grSim · independent controllers · controller edits during play · agent-to-agent messages
+Blue and Yellow each run their own controller in grSim. In the game below, Blue leads 6–5 but notices it keeps braking just before contact. It changes one line of its controller while play continues, then tells Yellow what it changed.
 
 Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · groups `1582–1583`, API calls `1129–1130`.
 
@@ -106,10 +106,6 @@ Recorded: 2026-10-11T07:45:03.838+11:00
 
 [TurtleRabbit · WSU RoboCup SSL team paper](https://arxiv.org/abs/2402.08205)
 
-## logs
-
-[agent.py logs](docs/short-runs.md) · [install knight](#install-once)
-
 ## the shape of a long lived agent
 
 one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.   
@@ -191,7 +187,7 @@ make the environment the task instead.
 
 ## the instrument
 
-a gamer's hud. and an unreasonably effective phrase: `task:OBSERVE|ACT`.
+a gamer's hud.
 
 `agent.py` · current hud · example id and directory
 
@@ -208,6 +204,10 @@ actions_remaining_after_this:9
 cwd:/home/demo
 ========================================
 ```
+
+## logs
+
+[agent.py logs](docs/short-runs.md) · [install knight](#install-once)
 
 ==============================================================================================================
 
