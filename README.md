@@ -46,9 +46,9 @@ cwd:/home/demo
 
 ## the shape of a long lived agent
 
-context entry switched ON: `|` 
-context entry switched OFF: `-` 
-deleted entry: `.` 
+context entry switched ON: `|`   
+context entry switched OFF: `-`   
+deleted entry: `.`   
 
 one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.
 
