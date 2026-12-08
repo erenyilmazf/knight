@@ -101,8 +101,11 @@ OLDER -> NEWER, left to right then down; one mark per saved entry, not bytes or 
   2476..2531    ||||||||||||||||||||||||||||||||||||||||||||||||||||||||
 ```
 notice: the recent stretch of memory at the bottom is switched on. as you go backward in time, 
-the entries become sparse with lighter spread. these entries can be rapidly cycled between calls.
+the entries become sparse with lighter spread. these entries can be rapidly cycled between calls.   
 
+
+
+==========================================================================================================
 
 ![context editor: ball coordinates on, command off](docs/hand-compaction.png)
 
