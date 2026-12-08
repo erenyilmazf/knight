@@ -46,11 +46,12 @@ cwd:/home/demo
 
 ## the shape of a long lived agent
 
+
+one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.   
+
 context entry switched ON: `|`   
 context entry switched OFF: `-`   
 deleted entry: `.`   
-
-one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.
 
 finance · 1,657 calls · 845 of 2,457 retained entries on
 
