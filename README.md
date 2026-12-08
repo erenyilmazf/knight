@@ -1,6 +1,6 @@
 # long lived agents · agent without a task
 
-## two general purpose agents
+## two general purpose agents. no sandboxes.
 
 ```text
 the long lived agent                the agent without a task
