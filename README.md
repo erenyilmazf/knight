@@ -50,11 +50,11 @@ one long-lived history. no prose summary compaction. original entries can cycle 
 
 ### below is the shape of its hippocampus
 
+agent-name: finance · 1,657 api-calls · 845 of 2,457 retained entries on
+
 context entry switched ON: `|`   
 context entry switched OFF: `-`   
 deleted entry: `.`   
-
-finance · 1,657 calls · 845 of 2,457 retained entries on
 
 ```textFinance · 1 December 2026 · 1,657 API calls
 845 entries selected · 1,612 off · 31 deletion markers
