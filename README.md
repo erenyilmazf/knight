@@ -46,8 +46,9 @@ cwd:/home/demo
 
 ## the shape of a long lived agent
 
-
 one long-lived history. no prose summary compaction. original entries can cycle in and out of attention.   
+
+### below is the shape of its hippocampus
 
 context entry switched ON: `|`   
 context entry switched OFF: `-`   
