@@ -292,6 +292,9 @@ Check a row, choose **Command** or **Output**, then **Turn off checked** or
 
 - The left size bar is the command; the right is its output. Filled means on,
   outlined means off. You can still read and edit the saved text.
+- **Remove image** beside a stored tool image replaces just that image with
+  `[Image removed]`. The command, result text and original file stay. Knight
+  checks the entry into local Git before removal; a push is not required.
 - **Add text…** saves a message. **Name checked…** labels the checked entries;
   choose **Named** to find them. A name never links their ON/OFF switches.
   Old unnamed stars appear under the name `bookmarked`.

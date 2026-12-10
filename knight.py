@@ -124,30 +124,6 @@ def payload_bytes(body):
     return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
-def capture_request(data):
-    """Opt-in latest exact generation body, before submission; no headers/history."""
-    destination = os.environ.get("LAB_OBSERVE_REQUESTS")
-    if not destination:
-        return
-    import tempfile
-    temporary = None
-    try:
-        directory = Path(destination).expanduser()
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:
-            temporary = Path(handle.name)
-            handle.write(data)
-        os.replace(temporary, directory / f"{os.getpid()}.json")
-    except OSError as error:
-        print(f"[Request capture unavailable: {error}]", file=sys.stderr, flush=True)
-    finally:
-        if temporary is not None:
-            try:
-                temporary.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-
 def input_message(text, role="user"):
     return {"type": "message", "role": role, "content": [{
         "type": "input_text", "text": text,
@@ -178,10 +154,14 @@ def command_output(outcome):
     return [{"type": "input_text", "text": result}, {"type": "input_image", "image_url": url}]
 
 
+IMAGE_REMOVED = "[Image removed]"
+
+
 def tool_text(output):
     """Read the text in either an old text result or a native image result."""
     if isinstance(output, list):
-        return "\n".join(part.get("text", "") for part in output if part.get("type") == "input_text")
+        return "\n".join(part.get("text", "") for part in output
+                         if part.get("type") == "input_text" and part.get("text") != IMAGE_REMOVED)
     return output
 
 
@@ -254,9 +234,8 @@ class API:
         request = urllib.request.Request(API_ROOT + endpoint,
                     payload_bytes(payload),
                     headers, method="POST")
-        if endpoint == "/responses":
-            capture_request(request.data)
         try:
+            # print(request.data.decode("utf-8"), file=open(Path.home() / "knight-request.txt", "a", encoding="utf-8"), flush=True)
             return self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
@@ -618,26 +597,8 @@ def group_flags(group):
     return list(dict.fromkeys(flags))
 
 
-def git_head_groups(state_path):
-    """Return exact HEAD groups by ID, or None when no Git checkpoint exists."""
-    try:
-        root = Path(subprocess.check_output(
-            ["git", "-C", str(state_path.parent), "rev-parse", "--show-toplevel"],
-            stderr=subprocess.DEVNULL, text=True).strip()).resolve()
-        relative = state_path.resolve().relative_to(root).as_posix()
-        raw = subprocess.check_output(
-            ["git", "-C", str(root), "show", "HEAD:" + relative],
-            stderr=subprocess.DEVNULL)
-        state = json.loads(raw)
-        return {group["id"]: payload_bytes(group) for group in state.get("groups", [])}
-    except (OSError, ValueError, subprocess.CalledProcessError,
-            json.JSONDecodeError, KeyError, TypeError):
-        return None
-
-
-def context_rows(state, state_path):
+def context_rows(state):
     """Build the context table and its size measurements."""
-    checkpoint = git_head_groups(state_path)
     rows = []
     cache_mode = state["settings"]["cache_mode"]
     deltas = context_group_deltas(state["groups"], cache_mode, state.get("off_groups", []), state.get("context_changes", {}).get("on", []), state.get("context_changes", {}).get("off", []), state.get("viewed_images", []))
@@ -645,15 +606,6 @@ def context_rows(state, state_path):
     for index, group in enumerate(state["groups"]):
         reasoning = [item for item in group["items"] if item.get("type") == "reasoning"]
         reasoning_bytes = len(payload_bytes(reasoning)) if reasoning and group['id'] not in off else 0
-        current = payload_bytes(group)
-        if checkpoint is None:
-            head = "?"
-        elif group["id"] not in checkpoint:
-            head = "new"
-        elif checkpoint[group["id"]] == current:
-            head = "yes"
-        else:
-            head = "chg"
         rows.append({
             "id": group["id"],
             "kind": group["kind"],
@@ -662,9 +614,8 @@ def context_rows(state, state_path):
             "input_delta_bytes": deltas[index],
             "content_delta_bytes": deltas[index] - reasoning_bytes,
             "reasoning_bytes": reasoning_bytes,
-            "record_bytes": len(current),
+            "record_bytes": len(payload_bytes(group)),
             "raw_output_bytes": len(group.get("raw_output", "").encode("utf-8")),
-            "git_head": head,
             "flags": group_flags(group),
             "preview": group_preview(group),
         })
@@ -1079,15 +1030,6 @@ def editable_text(group, path):
     return value
 
 
-def replace_editable_text(group, path, text):
-    path = tuple(path)
-    targets = {target for _, _, _, target in context_sections(group, with_targets=True)
-               if target is not None}
-    if path not in targets or not isinstance(text, str) or "\x00" in text:
-        raise ValueError("Choose an editable text section")
-    return replace_path_text(group, path, text)
-
-
 def replace_path_text(value, path, text):
     if not path:
         return text
@@ -1187,7 +1129,12 @@ def context_sections(group, with_targets=False, field_bytes=None):
                 result = unpack(tool_text(output))
                 output_path = base + ("output", 0, "text") if isinstance(output, list) else base + ("output",)
                 if isinstance(output, list):
-                    add(label + "Image stored with this result", "", True)
+                    for part_index, part in enumerate(output):
+                        if part.get("type") == "input_image" and "image_url" in part:
+                            add(label + "Image stored with this result", "", False,
+                                base + ("output", part_index, "image_url"))
+                        elif part.get("type") == "input_text" and part.get("text") == IMAGE_REMOVED:
+                            add(label + IMAGE_REMOVED, "", False)
                 if isinstance(result, dict):
                     info = " · ".join(f"{key}={result[key]}" for key in
                                        ("exit", "seconds", "timed_out", "interrupted") if key in result)
@@ -1840,7 +1787,7 @@ def make_context_window(owner, read_only=False):
             self.groups = {g['id']: g for g in groups}
             self.fingerprints = {g['id']: payload_bytes(g) for g in groups}
             self.positions = {g['id']: i for i, g in enumerate(groups)}
-            self.rows = {r['id']: r for r in context_rows(snapshot, self.owner.session.state_path)}
+            self.rows = {r['id']: r for r in context_rows(snapshot)}
             self.item_delegate.maximum = max((max(0, r['content_delta_bytes']) for r in self.rows.values()), default=0)
             self.parts, self.targets = {}, {}
             largest_field = 1
@@ -1969,13 +1916,16 @@ def make_context_window(owner, read_only=False):
                 heading += " · " + g['label']
             chunks.append(f"<p>{esc(heading)}</p>")
             for index, (title, text, folded) in enumerate(self.parts[n]):
-                editable = self.targets[n][index] is not None and not self.read_only
-                edit_link = f' <a href="edit:{index}">Edit</a>' if editable else ''
+                path = self.targets[n][index]
+                editable = path is not None and not self.read_only
+                image = path is not None and path[-1] == 'image_url'
+                action = 'Remove image' if image else 'Edit'
+                edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
                 field = title.partition(' · ')[0]
                 if field in r['field_bytes'] and (not r['context_active'] or g.get(field.lower() + '_off')):
                     title = 'Text OFF in input · ' + title
-                if not text and not editable:
-                    chunks.append(f"<p><i>{esc(title)}</i></p>"); continue
+                if not text and (not editable or image):
+                    chunks.append(f"<p><i>{esc(title)}</i>{edit_link}</p>"); continue
                 opened = not folded or (self.targets[n][index] or index) in expanded or (bool(query) and query in text.casefold())
                 if folded:
                     chunks.append(f'<h3><a href="part:{index}">{"▾" if opened else "▸"} {esc(title)}</a>{edit_link}</h3>')
@@ -2037,6 +1987,11 @@ def make_context_window(owner, read_only=False):
             path = self.targets[n][index]
             if path is None:
                 return False
+            if path[-1] == 'image_url':
+                answer = QMessageBox.question(self, "Remove image", f"Remove this stored image from group {n}?\n"
+                    "The entry, result text and original file stay. A local Git checkpoint is required.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+                return answer == QMessageBox.StandardButton.Yes and self.save_edit(index, None)
             text = editable_text(self.groups[n], path)
             dialog = QDialog(self); dialog.setWindowTitle(f"Edit group {n} · {self.parts[n][index][0]}")
             dialog.resize(min(1000, self.width()), min(700, self.height()))
@@ -2906,22 +2861,20 @@ class App:
 
     @with_state_lock
     def show_context(self, json_output=False):
-        rows = context_rows(self.session.state, self.session.state_path)
+        rows = context_rows(self.session.state)
         if json_output:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return
-        print("   ID kind           time         call   contentΔ  reasoning     record        raw HEAD flags            preview")
+        print("   ID kind           time         call   contentΔ  reasoning     record        raw flags            preview")
         for row in rows:
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
             call = "-" if row["call"] is None else str(row["call"])
             flags = ",".join(row["flags"]) or "-"
             print(f"{row['id']:5d} {row['kind'][:14]:14s} {timestamp:16s} "
                   f"{call:>5s} {row['content_delta_bytes']:10,d} {row['reasoning_bytes']:10,d} {row['record_bytes']:10,d} "
-                  f"{row['raw_output_bytes']:10,d} {row['git_head']:>4s} {flags[:16]:16s} {row['preview']}")
+                  f"{row['raw_output_bytes']:10,d} {flags[:16]:16s} {row['preview']}")
         print("contentΔ=request byte change excluding opaque reasoning; reasoning=included opaque JSON bytes; neither is tokens; rows are not additive; record=compact saved group; "
               "raw=cold full tool output outside active items.")
-        print("HEAD: yes=exact group in current Git HEAD, chg=same ID differs, new=ID absent, ?=no readable checkpoint. "
-              "Flags are mechanical, not importance scores.")
 
     @with_state_lock
     def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
@@ -3029,15 +2982,23 @@ class App:
         targets = {p: title for title, _, _, p in context_sections(group, with_targets=True) if p is not None}
         if path not in targets:
             raise ValueError("Choose an editable text section")
-        if editable_text(group, path) == text:
-            return False
-        replacement = replace_editable_text(group, path, text)
+        if path[-1] == 'image_url':
+            if text is not None:
+                raise ValueError("Use Remove image for this section")
+            replacement = replace_path_text(group, path[:-1], {"type": "input_text", "text": IMAGE_REMOVED})
+            label = "Image removed"
+        else:
+            if not isinstance(text, str) or "\x00" in text:
+                raise ValueError("Choose editable text")
+            if editable_text(group, path) == text:
+                return False
+            replacement = replace_path_text(group, path, text)
+            label = targets[path].split(" · ")[0]
         if not self.record_git(f"before edit group {group_id}", required=True):
             raise ValueError("Pre-edit Git recording failed; text unchanged")
         if payload_bytes(s.state['groups'][index]) != original:
             raise ValueError("Context changed while checkpointing; refresh")
         stamp = now()
-        label = targets[path].split(" · ")[0]
         replacement['human_edits'] = [row for row in replacement.get('human_edits', [])
                                       if row.get('path') != list(path)]
         replacement['human_edits'].append({'path': list(path), 'at': stamp, 'label': label})
