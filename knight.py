@@ -1869,16 +1869,26 @@ def make_context_window(owner, read_only=False):
             self._updating = True; self.tree.blockSignals(True)
             self.tree.clear(); self.nodes = {}
             names = {"request": "Run", "human": "Human", "human-file": "Human", "peer": "Wire", "reference": "Loaded text", "gap": "Gap", "deletion": "Receipt"}
+            label_counts = {}
+            for n, group in self.groups.items():
+                label = group.get('label')
+                if label:
+                    on, total = label_counts.get(label, (0, 0))
+                    label_counts[label] = (on + int(self.rows[n]['context_active']), total + 1)
             for n in ids:
                 g, r = self.groups[n], self.rows[n]
+                kind = names.get(g['kind'], g['kind'])
                 preview = context_reading_preview(g, self.parts[n])
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
                     if g.get(field):
                         preview = badge + ' ' + preview
-                if g.get('label'):
-                    preview = g['label'] + ' · ' + preview
+                label = g.get('label')
+                if label:
+                    on, total = label_counts[label]
+                    kind = '* ' + kind
+                    preview = f'[{label}: {on}/{total} ON] {preview}'
                 stamp = (g.get('time') or '?')[:16].replace('T', ' ')
-                item = QTreeWidgetItem(["", stamp, context_call_number(g), names.get(g['kind'], g['kind']), f"{r['content_delta_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
+                item = QTreeWidgetItem(["", stamp, context_call_number(g), kind, f"{r['content_delta_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
                 item.setData(0, Qt.ItemDataRole.UserRole, n)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
@@ -1886,7 +1896,7 @@ def make_context_window(owner, read_only=False):
                 item.setToolTip(5, self.tree.headerItem().toolTip(5))
                 item.setToolTip(6, f"Group {n}\n{preview}")
                 if not r['context_active']:
-                    item.setText(3, names.get(g['kind'], g['kind']) + ' OFF')
+                    item.setText(3, kind + ' OFF')
                     for column in range(7):
                         item.setForeground(column, QColor('#888888'))
                 self.tree.addTopLevelItem(item); self.nodes[n] = item

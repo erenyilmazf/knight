@@ -304,7 +304,10 @@ Check a row, choose **Command** or **Output**, then **Turn off checked** or
   `[Image removed]`. The command, result text and original file stay. Knight
   checks the entry into local Git before removal; a push is not required.
 - **Add text…** saves a message. **Name checked…** labels the checked entries;
-  choose **Named** to find them. A name never links their ON/OFF switches.
+  choose **Named** to filter them. In the ordinary list, a `*` marks each named
+  row. `[name: 1/2 ON]` means one of two saved entries with that name is on,
+  even if a filter hides its partner. Names never link switches; the count is
+  for whole entries, not command or output fields.
   Old unnamed stars appear under the name `bookmarked`.
 - Rows are always compact. Select shape text and press Ctrl+C to copy it,
   or use **Save text…** for the whole displayed shape.
