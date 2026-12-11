@@ -653,22 +653,23 @@ def deletion_text(group):
     rows = marker_rows(group)
     if rows is None:
         return None
-    ids = compact_group_ids(sorted({n for row in rows for n in row["ids"]}))
+    ids = sorted({n for row in rows for n in row["ids"]})
+    label = ("group " if len(ids) == 1 else "groups ") + compact_group_ids(ids)
     if group.get("kind") != "gap":
-        return f"[Deletion record: groups {ids}]"
+        return f"[Deletion record: {label}]"
     detail = []
     starts = [response_datetime(row.get("activity_start")) for row in rows]
     ends = [response_datetime(row.get("activity_end")) for row in rows]
     if all(starts) and all(ends):
         start, end = min(starts).date().isoformat(), max(ends).date().isoformat()
-        detail.append(start if start == end else f"{start}..{end}")
+        dates = start if start == end else f"{start}..{end}"
+        detail.append("initially created " + dates)
     if all(isinstance(row.get("calls"), list) and
            all(type(n) is int and n > 0 for n in row["calls"]) for row in rows):
         calls = sorted({n for row in rows for n in row["calls"]})
         if calls:
             detail.append("calls " + compact_group_ids(calls))
-    suffix = ": " + "; ".join(detail) if detail else ""
-    return f"[Removed groups {ids}{suffix}]"
+    return "[" + "; ".join(["Removed " + label, *detail]) + "]"
 
 
 def deletion_details(group):
@@ -800,6 +801,7 @@ class Session:
         groups = self.state["groups"]
         self.state.setdefault("next_group_id", max((g["id"] for g in groups), default=0) + 1)
         self.state.setdefault("wire_outgoing_since", time.time())
+        self.state.setdefault("switch_tracking_since", now())
         # Preserve old memory names and switches; give unnamed stars a searchable label.
         off = set(self.state.get("off_groups", []))
         for memory in self.state.pop("memories", []):
@@ -1225,7 +1227,26 @@ def context_shape_rows(state, width=64, logarithmic=False):
     return rows
 
 
-def input_shape_items(state):
+def switch_rhythm(state, stamp):
+    """Count actions in the last six completed ten-minute clock intervals."""
+    at = datetime.fromisoformat(stamp)
+    end = at.replace(minute=at.minute // 10 * 10, second=0, microsecond=0).timestamp()
+    start = end - 3600
+    counts = [0] * 6
+    for edit in state.get('switch_edits', []):
+        slot = int((datetime.fromisoformat(edit['at']).timestamp() - start) // 600)
+        if 0 <= slot < 6:
+            counts[slot] += 1
+    since = response_datetime(state.get('switch_tracking_since'))
+    labels = []
+    for i, count in enumerate(counts):
+        t = start + i * 600
+        value = count if since and since.timestamp() <= t else '?'
+        labels.append(f"{datetime.fromtimestamp(t):%H:%M}={value}")
+    return "Whole-entry ON/OFF edits, last 6 complete 10-min intervals (local start=count; ?=not fully recorded): " + " ".join(labels)
+
+
+def input_shape_items(state, stamp=None):
     """Build a transient selection map, without projecting contents or sizes."""
     if not state.get("settings", {}).get("input_shape", False):
         return []
@@ -1254,6 +1275,7 @@ def input_shape_items(state):
     if actions:
         lines.append(f"First: {activity['first']}; latest: {activity['latest']}.")
     lines += [
+        switch_rhythm(state, stamp or now()),
         "Current context selection: saved entries before this request.",
         "Oldest to newest, left-to-right then down; row labels are first..last saved group IDs.",
         "Marks describe selection, not bytes, tokens or time.",
@@ -1534,7 +1556,7 @@ def make_context_window(owner, read_only=False):
             self.vertical_splitter.handle(1).setToolTip('Drag up or down to resize the shape and entry panes.')
             layout.addWidget(self.vertical_splitter, 1)
             bar = QHBoxLayout()
-            self.search = QLineEdit(); self.search.setPlaceholderText("Search saved text…  (Ctrl+F)")
+            self.search = QLineEdit(); self.search.setPlaceholderText("Search text (Ctrl+F) or enter a group ID and press Enter")
             self.search.setClearButtonEnabled(True); bar.addWidget(self.search, 1)
             self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Runs", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
@@ -1601,6 +1623,10 @@ def make_context_window(owner, read_only=False):
                 item.data(0, Qt.ItemDataRole.UserRole), reveal=True))
             self.tree.itemChanged.connect(self.check_changed)
             self.search.textChanged.connect(self.apply_filter)
+            for key in ('Return', 'Enter'):
+                jump = QShortcut(QKeySequence(key), self.search)
+                jump.setContext(Qt.ShortcutContext.WidgetShortcut)
+                jump.activated.connect(self.jump_to_id)
             self.kind.currentIndexChanged.connect(self.apply_filter)
             self.order.currentIndexChanged.connect(lambda: self.populate())
             self.reader.anchorClicked.connect(self.toggle_section)
@@ -1629,6 +1655,18 @@ def make_context_window(owner, read_only=False):
                 self.changed = True
                 self.reload()
             dialog.deleteLater()
+
+        def jump_to_id(self):
+            value = self.search.text().strip()
+            if not value.isdecimal():
+                return
+            ident = next((n for n in self.nodes if str(n) == value), None)
+            if ident is None:
+                self.footer.setText(f"No saved row with group ID {value}.")
+                return
+            self.search.clear()
+            self.kind.setCurrentIndex(0)
+            self.select_shape_group(ident)
 
         def focus_search(self):
             self.search.setFocus()
@@ -1782,6 +1820,11 @@ def make_context_window(owner, read_only=False):
                 snapshot = copy.deepcopy(self.owner.session.state)
             groups = snapshot['groups']
             self.shape_snapshot = snapshot
+            self.last_switch = {}
+            for edit in snapshot.get('switch_edits', []):
+                for direction in ('on', 'off'):
+                    for n in edit[direction]:
+                        self.last_switch[n] = direction.upper() + ' at ' + edit['at']
             self.render_shape()
             self.inclusion_fingerprint = payload_bytes(snapshot.get('off_groups', []))
             self.groups = {g['id']: g for g in groups}
@@ -1909,6 +1952,8 @@ def make_context_window(owner, read_only=False):
             heading += f" · Content: {r['content_delta_bytes']/1024:,.1f} KiB · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
             if not r['context_active']:
                 heading += " · WHOLE ENTRY OFF"
+            if n in self.last_switch:
+                heading += " · Last recorded switch for this ID: " + self.last_switch[n]
             for field, size in r['field_bytes'].items():
                 switch = 'OFF' if g.get(field.lower() + '_off') else 'ON'
                 heading += f" · {field} switch {switch} ({size:,} B saved)"
@@ -2456,7 +2501,7 @@ class App:
         history = self.session.context() + interaction_gap_items(self.session.state)
         stamp = now()
         history += [input_message(response_gap_text(self.session.state, stamp), "developer")
-        ] + input_shape_items(self.session.state) + [self.control(mode, remaining, stamp)]
+        ] + input_shape_items(self.session.state, stamp) + [self.control(mode, remaining, stamp)]
         history = context_input_items(history + recently_off_items(self.session.state), c["cache_mode"])
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
@@ -2945,7 +2990,9 @@ class App:
         s.state = dict(previous)
         s.state['off_groups'] = off_groups
         update_context_changes(s.state, previous)
-        switches = len(context_off_ids(previous) ^ context_off_ids(s.state))
+        old_off = context_off_ids(previous)
+        new_off = set(off_groups)
+        switches = len(old_off ^ new_off)
         if switches:
             activity = dict(previous.get('context_activity', {}))
             baseline = previous.get('previous_context', {}).get('activity', {})
@@ -2955,6 +3002,8 @@ class App:
             activity.update(actions=activity.get('actions', 0) + 1,
                             switches=activity.get('switches', 0) + switches, latest=stamp)
             s.state['context_activity'] = activity
+            edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
+            s.state['switch_edits'] = previous.get('switch_edits', []) + [edit]
         note_interaction(s.state)
         try:
             s.save()

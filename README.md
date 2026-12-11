@@ -290,6 +290,14 @@ Knight on a graphical Linux desktop and press F6:
 Check a row, choose **Command** or **Output**, then **Turn off checked** or
 **Turn on checked**. Choose **Whole entry** to switch both together.
 
+- Ctrl+F, type a saved group ID, then press Enter to clear the filters and
+  scroll to that row. Typing without Enter still searches text. Jumping does
+  not check the row or change its ON/OFF switch.
+- A removal marker's “initially created” dates describe the original entries,
+  not the deletion. F6 shows an ID's last recorded whole-entry switch. With
+  `input_shape` on, the model sees edit counts for the last six complete
+  ten-minute intervals. `19:20=7` means seven whole-entry edits from 19:20
+  up to 19:30 local time. `?` means a full interval wasn't recorded.
 - The left size bar is the command; the right is its output. Filled means on,
   outlined means off. You can still read and edit the saved text.
 - **Remove image** beside a stored tool image replaces just that image with
