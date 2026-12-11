@@ -2991,7 +2991,7 @@ class App:
         s.state['off_groups'] = off_groups
         update_context_changes(s.state, previous)
         old_off = context_off_ids(previous)
-        new_off = set(off_groups)
+        new_off = context_off_ids(s.state)
         switches = len(old_off ^ new_off)
         if switches:
             activity = dict(previous.get('context_activity', {}))
