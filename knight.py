@@ -451,6 +451,18 @@ def off_group_items(ids):
     return [input_message(f"[Memory off: {word} {compact_group_ids(ids)}]", 'developer')]
 
 
+def rounded_bash_result(text):
+    """Round elapsed seconds in Knight's result, not in the command's stdout."""
+    try:
+        result = json.loads(text)
+    except (TypeError, ValueError):
+        return text  # An old result may be plain text.
+    if isinstance(result, dict) and "exit" in result and "output" in result and isinstance(result.get("seconds"), float):
+        result["seconds"] = round(result["seconds"], 3)
+        return json.dumps(result, ensure_ascii=False)
+    return text
+
+
 def context_view(groups, cache_mode="explicit", off_groups=(), recently_on=(), viewed_images=()):
     """Reading copy with one Wire notice before the first retained peer batch."""
     view, peer_notice = [], False
@@ -470,10 +482,16 @@ def context_view(groups, cache_mode="explicit", off_groups=(), recently_on=(), v
             continue
         items = group_items(group)
         for item in items:
-            if (item.get("type") == "function_call_output" and item.get("call_id") in viewed_images
-                    and isinstance(item.get("output"), list)):
-                for index, part in enumerate(item["output"]):
-                    if part.get("type") == "input_image":
+            if item.get("type") != "function_call_output":
+                continue
+            output = item.get("output")
+            if isinstance(output, str):
+                item["output"] = rounded_bash_result(output)
+            elif isinstance(output, list):
+                for index, part in enumerate(output):
+                    if part.get("type") == "input_text" and "text" in part:
+                        part["text"] = rounded_bash_result(part["text"])
+                    elif part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
                             "text": f"[Image already viewed; saved in group {group['id']}]."}
         if group['id'] in restored_markers:
