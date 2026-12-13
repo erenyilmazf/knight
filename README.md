@@ -278,6 +278,21 @@ app.settings("model", "YOUR_MODEL_ID")
 Press F8 again to return to message entry. Shell commands run with the Unix
 permissions of whoever launched Knight; model requests use that user’s API account.
 
+## What goes into each model call
+
+`input` holds the selected history. Each response timestamp follows the
+returned items and any Bash result. `instructions` holds the current HUD
+(including the configured model), elapsed time, optional shape and temporary
+switch notices. The token counter includes both fields.
+
+Knight keeps tool images in the history across Bash steps. After a completed
+reply without a function call, images sent with that reply are replaced by
+notices in future inputs. The saved images remain until you remove them.
+
+Changing earlier history in F6 can affect reasoning reuse. If the API returns
+`input_transformations`, Knight saves it on that call's group in session.json,
+not in the conversation. A missing field is not evidence of reuse.
+
 ## Hand compaction in the F6 editor
 
 For the graphical editor, install PyQt6 once in the same environment, then run

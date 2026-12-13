@@ -66,6 +66,7 @@ A_ACT := {{a | a is a state-changing Bash command}}
 task:{task}
 action_number:{action_number}
 actions_remaining_after_this:{actions_remaining_after_this}
+model:{model}
 effort:{effort}
 host:{host} | os:{os} | arch:{arch}
 cwd:{cwd}
@@ -245,7 +246,7 @@ class API:
             raise APIError(str(error)) from None
 
     def count(self, body):
-        allowed = {"model", "input", "tools", "tool_choice", "parallel_tool_calls",
+        allowed = {"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls",
                    "reasoning", "truncation"}
         with self.open("/responses/input_tokens", {k: v for k, v in body.items() if k in allowed}) as response:
             result = json.load(response)
@@ -420,16 +421,27 @@ def update_context_changes(state, previous=None):
         state.pop('context_changes', None)
 
 
-def recently_off_items(state):
-    hidden = set(state.get('context_changes', {}).get('off', [])) & context_off_ids(state)
-    word = 'entry' if len(hidden) == 1 else 'entries'
-    return [input_message(f"[Memory recently turned off: {len(hidden)} {word}]", 'developer')] if hidden else []
-
-
-def on_group_items(ids, marker=False):
-    word = 'group' if len(ids) == 1 else 'groups'
-    label = 'Deletion marker' if marker else 'Memory'
-    return [input_message(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]", 'developer')]
+def recent_switch_items(state):
+    """These notices expire after a call, so they belong with the HUD, not in history."""
+    changes = state.get('context_changes', {})
+    off = context_off_ids(state)
+    restored = set(changes.get('on', [])) - off
+    notices = []
+    if restored:
+        entries, markers = [], []
+        for group in state['groups']:
+            if group['id'] in restored:
+                ids = markers if deletion_text(group) is not None else entries
+                ids.append(group['id'])
+        for label, ids in (('Memory', entries), ('Deletion marker', markers)):
+            if ids:
+                word = 'group' if len(ids) == 1 else 'groups'
+                notices.append(input_message(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]", 'developer'))
+    hidden = set(changes.get('off', [])) & off
+    if hidden:
+        word = 'entry' if len(hidden) == 1 else 'entries'
+        notices.append(input_message(f"[Memory recently turned off: {len(hidden)} {word}]", 'developer'))
+    return notices
 
 
 def off_group_runs(groups, off_groups=()):
@@ -463,17 +475,11 @@ def rounded_bash_result(text):
     return text
 
 
-def context_view(groups, cache_mode="explicit", off_groups=(), recently_on=(), viewed_images=()):
+def context_view(groups, cache_mode="explicit", off_groups=(), viewed_images=()):
     """Reading copy with one Wire notice before the first retained peer batch."""
     view, peer_notice = [], False
     viewed_images = set(viewed_images)
     off_runs = off_group_runs(groups, off_groups)
-    restored = set(recently_on) - context_off_ids(
-        {'groups': groups, 'off_groups': off_groups})
-    markers = {g['id'] for g in groups if deletion_text(g) is not None}
-    restored_markers = restored & markers
-    restored -= markers
-    on_runs = off_group_runs(groups, restored)
     for group in groups:
         run = off_runs.get(group['id'])
         if run is not None:
@@ -494,26 +500,17 @@ def context_view(groups, cache_mode="explicit", off_groups=(), recently_on=(), v
                     elif part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
                             "text": f"[Image already viewed; saved in group {group['id']}]."}
-        if group['id'] in restored_markers:
-            items = on_group_items([group['id']], marker=True) + items
         if group.get("kind") == "peer" and items and not peer_notice:
             items = [input_message(WIRE_PEER_NOTICE, "developer"), *items]
             peer_notice = True
-        run = on_runs.get(group['id'])
-        if run and group['id'] == run[0]:
-            items = on_group_items(run) + items
         view.append(context_input_items(items, cache_mode))
     return view, []
 
 
-def context_group_deltas(groups, cache_mode, off_groups=(), recently_on=(), recently_off=(), viewed_images=()):
+def context_group_deltas(groups, cache_mode, off_groups=(), viewed_images=()):
     """Exact bytes removed from an input array that retains its current HUD."""
-    view, _ = context_view(groups, cache_mode, off_groups, recently_on, viewed_images)
+    view, _ = context_view(groups, cache_mode, off_groups, viewed_images)
     off_runs = off_group_runs(groups, off_groups)
-    restored = set(recently_on) - context_off_ids(
-        {'groups': groups, 'off_groups': off_groups})
-    restored &= {g['id'] for g in groups if deletion_text(g) is None}
-    on_runs = off_group_runs(groups, restored)
     deltas = [len(payload_bytes(items)) if items else 0 for items in view]
     peers = [i for i, group in enumerate(groups) if group.get("kind") == "peer" and view[i]
              and group["id"] not in off_runs]
@@ -523,33 +520,15 @@ def context_group_deltas(groups, cache_mode, off_groups=(), recently_on=(), rece
         deltas[peers[0]] -= len(payload_bytes(notice))
     # Account for shrinking markers and runs joined by removing a separator.
     off_size = lambda ids: len(payload_bytes(context_input_items(off_group_items(ids), cache_mode))) if ids else 0
-    on_size = lambda ids: len(payload_bytes(context_input_items(on_group_items(ids), cache_mode))) if ids else 0
     for index, group in enumerate(groups):
         run = off_runs.get(group['id'])
         if run:
             deltas[index] = off_size(run) - off_size([n for n in run if n != group['id']])
-        run = on_runs.get(group['id'])
-        if run:
-            remaining = [n for n in run if n != group['id']]
-            deltas[index] += (0 if group['id'] == run[0] else on_size(run)) - on_size(remaining)
         if 0 < index < len(groups) - 1:
-            for runs, size in ((off_runs, off_size), (on_runs, on_size)):
-                left = runs.get(groups[index - 1]['id'])
-                right = runs.get(groups[index + 1]['id'])
-                if left and right and left != right:
-                    deltas[index] += size(left) + size(right) - size(left + right)
-    # The single tail notice shrinks when a newly hidden entry is removed.
-    state = dict(groups=groups, off_groups=off_groups,
-                 context_changes={'off': list(recently_off)})
-    hidden = set(recently_off) & context_off_ids(state)
-    if hidden:
-        size = lambda value: len(payload_bytes(context_input_items(value, cache_mode))) if value else 0
-        original = recently_off_items(state)
-        state['context_changes'] = {'off': list(hidden - {next(iter(hidden))})}
-        difference = size(original) - size(recently_off_items(state))
-        for index, group in enumerate(groups):
-            if group['id'] in hidden:
-                deltas[index] += difference
+            left = off_runs.get(groups[index - 1]['id'])
+            right = off_runs.get(groups[index + 1]['id'])
+            if left and right and left != right:
+                deltas[index] += off_size(left) + off_size(right) - off_size(left + right)
     return deltas
 
 
@@ -619,7 +598,7 @@ def context_rows(state):
     """Build the context table and its size measurements."""
     rows = []
     cache_mode = state["settings"]["cache_mode"]
-    deltas = context_group_deltas(state["groups"], cache_mode, state.get("off_groups", []), state.get("context_changes", {}).get("on", []), state.get("context_changes", {}).get("off", []), state.get("viewed_images", []))
+    deltas = context_group_deltas(state["groups"], cache_mode, state.get("off_groups", []), state.get("viewed_images", []))
     off = set(state.get("off_groups", []))
     for index, group in enumerate(state["groups"]):
         reasoning = [item for item in group["items"] if item.get("type") == "reasoning"]
@@ -717,7 +696,7 @@ def group_items(group):
     if group.get("error") and not any(group["error"] in visible_text(item) for item in items):
         items.append(input_message("Recorded error:\n" + group["error"]))
     if group.get("kind") == "request" and group.get("received_at"):
-        items.insert(0, input_message(f"[Response received {group['received_at']}]", "developer"))
+        items.append(input_message(f"[Response received {group['received_at']}]", "developer"))
     notice = manual_edit_notice(group)
     if notice:
         items.insert(0, input_message(notice, "developer"))
@@ -948,7 +927,7 @@ class Session:
 
     @with_state_lock
     def context(self):
-        view, _ = context_view(self.state["groups"], self.config["cache_mode"], self.state.get("off_groups", []), self.state.get("context_changes", {}).get("on", []), self.state.get("viewed_images", []))
+        view, _ = context_view(self.state["groups"], self.config["cache_mode"], self.state.get("off_groups", []), self.state.get("viewed_images", []))
         off = context_off_ids(self.state)
         self.input_groups = [
             g["id"] for g, items in zip(self.state["groups"], view)
@@ -1321,10 +1300,10 @@ def context_shape(state, width=64, mode='Entries'):
     retained = on + hidden
     percent = lambda n: f"{100*n/retained:.1f}%" if retained else "n/a"
     cache = state['settings']['cache_mode']
-    def input_size(excluded, recently_on=()):
-        view, _ = context_view(groups, cache, excluded, recently_on, state.get("viewed_images", []))
+    def input_size(excluded):
+        view, _ = context_view(groups, cache, excluded, state.get("viewed_images", []))
         return len(payload_bytes([item for row in view for item in row]))
-    current = input_size(state.get('off_groups', []), state.get('context_changes', {}).get('on', []))
+    current = input_size(state.get('off_groups', []))
     all_on = input_size([])
     last = next((g['time'] for g in reversed(groups) if g.get('time')), 'unknown')
     lines = [
@@ -2518,21 +2497,25 @@ class App:
             task="reply" if mode == "CHAT" else "execute a ∈ A_OBSERVE ∪ A_ACT",
             action_number="-" if mode == "CHAT" else f"{self.pulse_total - remaining + 1}/{self.pulse_total}",
             actions_remaining_after_this=0 if mode == "CHAT" else remaining - 1,
-            effort=s.config["effort"],
+            model=s.config["model"], effort=s.config["effort"],
             host=platform.node(), os=platform.system(), arch=platform.machine(),
             cwd=s.state["cwd"], session=str(s.path), timestamp=stamp or now(),
-        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. Images appear for one completed response; saved copies remain.", "developer")
+        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. Images stay through Bash calls until a completed reply without a tool call; saved copies remain.", "developer")
 
     @with_state_lock
     def body(self, mode="CHAT", remaining=1):
         c = self.session.config
-        history = self.session.context() + interaction_gap_items(self.session.state)
+        state = self.session.state
+        history = self.session.context()
         stamp = now()
-        history += [input_message(response_gap_text(self.session.state, stamp), "developer")
-        ] + input_shape_items(self.session.state, stamp) + [self.control(mode, remaining, stamp)]
-        history = context_input_items(history + recently_off_items(self.session.state), c["cache_mode"])
+        status = interaction_gap_items(state)
+        status.append(input_message(response_gap_text(state, stamp), "developer"))
+        status += input_shape_items(state, stamp)
+        status += recent_switch_items(state)
+        status.append(self.control(mode, remaining, stamp))
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
+            "instructions": "\n".join(visible_text(item) for item in status),
             "tool_choice": "none" if mode == "CHAT" else "auto",
             "parallel_tool_calls": False,
             "reasoning": {"effort": c["effort"], "context": c["reasoning_context"]},
@@ -2801,14 +2784,17 @@ class App:
                 elapsed = time.monotonic() - started
                 group.update(response_id=final.get("id"), status=final.get("status"),
                              usage=final.get("usage"), api_seconds=elapsed, service_tier=final.get("service_tier"))
+                if "input_transformations" in final:
+                    group["input_transformations"] = final["input_transformations"]
                 output = final.get("output", [])
                 complete = final.get("status") == "completed"
+                tools = [i for i in output if i.get("type") == "function_call"] if complete else []
                 tier_receipt = (f"tier requested={body['service_tier']} "
                                 f"served={final.get('service_tier') or '?'}")
                 group["received_at"] = received_at
                 if complete:
                     group["items"].extend(output)
-                    if image_calls:
+                    if image_calls and not tools:
                         s.state["viewed_images"] = sorted(set(s.state.get("viewed_images", [])) | set(image_calls))
                 else:
                     group["partial_output"] = without_reasoning(output)
@@ -2832,7 +2818,6 @@ class App:
             print(terminal_style("94") + f"[input={usage.get('input_tokens', '?')} output={usage.get('output_tokens', '?')}; "
                   f"cached={details.get('cached_tokens', '?')} cache_write={details.get('cache_write_tokens', '?')}; "
                   f"{elapsed:.1f}s; avg input={speeds[0]} output={speeds[1]} tokens/s; {tier_receipt}]" + terminal_style("0"))
-            tools = [i for i in output if i.get("type") == "function_call"] if complete else []
             permitted = complete and mode == "PULSE" and len(tools) == 1 and tools[0].get("name") == "bash"
             keep_going = complete
             for tool in tools:

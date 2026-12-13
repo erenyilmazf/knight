@@ -2,7 +2,7 @@
 
 Prepared from the running InventionLab code on 11 November 2026.
 
-Current `knight.py` SHA-256: `78cb94916bda8b2a0b3d7b19aa9cd1544efc5eb1a44db25350fcd0800fd2aa4b`
+Current `knight.py` SHA-256: `884991fd5df227eeec111f97248b0bcd5ff113c444de64a22b6d644bcc241396`
 
 Export adjustments: checkout-relative Wire/voice helper paths, a shared
 `KNIGHT_HOME` data directory, automatic Git pushes off by default, and the
