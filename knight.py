@@ -866,13 +866,17 @@ class Session:
         update_context_changes(self.state)
         atomic_json(self.state_path, self.state)
 
+    def _new_group(self, kind, items, note):
+        """Allocate an ID under state_lock, without adding a row or saving."""
+        number = self.state["next_group_id"]
+        self.state["next_group_id"] += 1
+        return {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
+
     @with_state_lock
     def group(self, kind, items, note=""):
         if kind in {"human", "human-file", "reference"}:
             note_interaction(self.state)
-        number = self.state["next_group_id"]
-        self.state["next_group_id"] += 1
-        group = {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
+        group = self._new_group(kind, items, note)
         self.state["groups"].append(group)
         self.save()
         return group
@@ -2789,18 +2793,29 @@ class App:
                                and any(part.get("type") == "input_image" for part in item["output"])]
                 selection = context_selection(s.state)
                 input_at = s.state.get("last_interaction_at")
-            counted = self.preflight(body)
-            if counted is None or self.pause:
-                return False
-            with s.state_lock:
-                group = s.group("request", [], mode)
-                s.state["calls"] += 1
-                number = s.state["calls"]
-                group.update(call=number, mode=mode, model=c["model"], effort=c["effort"], input_counted=counted,
-                             requested_service_tier=body["service_tier"])
-                group["request_sha256"] = hashlib.sha256(payload_bytes(dict(body, stream=True))).hexdigest()
-                s.state["pending"] = {"stage": "api", "group": group["id"]}
-                s.save()
+                # Messages arriving during the count belong AFTER this frozen input's response.
+                position = len(s.state["groups"])
+                reserved = s._new_group("request", [], mode)
+            try:
+                counted = self.preflight(body)
+                if counted is None or self.pause:
+                    return False
+                with s.state_lock:
+                    s.state["groups"].insert(position, reserved)
+                    group = reserved
+                    s.state["calls"] += 1
+                    number = s.state["calls"]
+                    group.update(call=number, mode=mode, model=c["model"], effort=c["effort"], input_counted=counted,
+                                 requested_service_tier=body["service_tier"])
+                    group["request_sha256"] = hashlib.sha256(payload_bytes(dict(body, stream=True))).hexdigest()
+                    s.state["pending"] = {"stage": "api", "group": group["id"]}
+                    s.save()
+            finally:
+                if group is None:
+                    with s.state_lock:
+                        # A later message may already have a saved ID. Never renumber it.
+                        if s.state["next_group_id"] == reserved["id"] + 1:
+                            s.state["next_group_id"] = reserved["id"]
             print(terminal_style("94") + f"\n[{s.state['id']} api {number}; {'text' if mode == 'CHAT' else mode.lower()}; {c['model']}; {c['effort']}]" + terminal_style("0"), flush=True)
             started = time.monotonic()
             path = s.path / "context_edges.tsv"

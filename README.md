@@ -285,6 +285,11 @@ returned items and any Bash result. `instructions` holds the current HUD
 (including the configured model), elapsed time, optional shape and temporary
 switch notices. The token counter includes both fields.
 
+If you send a message while Knight counts tokens, it is saved immediately
+but follows that call's response in the history. The next call can see it.
+A failed or cancelled count creates no model call. Group IDs can skip a
+number if a later message was already saved during the count.
+
 With `reasoning_context` set to `current_turn`, Knight omits reasoning items
 before the last user-role message in the selected history. A human message,
 loaded text or Wire batch can start a new turn, even between Bash calls.
