@@ -300,6 +300,10 @@ Changing earlier history in F6 can affect reasoning reuse. If the API returns
 `input_transformations`, Knight saves it on that call's group in session.json,
 not in the conversation. A missing field is not evidence of reuse.
 
+The terminal shows how many reasoning items Knight sent and how many matching
+IDs the API reported removing. An empty list gives `0 reported removed`; a
+missing list gives `diagnostics unavailable`. Neither proves the model used an item.
+
 ## Hand compaction in the F6 editor
 
 For the graphical editor, install PyQt6 once in the same environment, then run

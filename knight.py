@@ -125,6 +125,28 @@ def payload_bytes(body):
     return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
 
 
+def reasoning_report(body, response):
+    """Count items in this send, not tokens or reasoning produced by the new response."""
+    sent = [i.get("id") for i in body["input"] if i.get("type") == "reasoning"]
+    label = f"Reasoning items: {len(sent)} sent | "
+    notices = response.get("input_transformations")
+    if not isinstance(notices, list):
+        return label + "diagnostics unavailable"
+    removed = {}
+    for notice in notices:
+        if not isinstance(notice, dict):
+            return label + "diagnostics unavailable"
+        if notice.get("type", "reasoning") != "reasoning" or notice.get("action") != "removed":
+            continue
+        ident = notice.get("id")
+        if isinstance(ident, str) and ident in sent:
+            removed[ident] = str(notice.get("reason") or "unknown")
+    if not removed:
+        return label + "0 reported removed"
+    reasons = ", ".join(sorted(set(removed.values())))
+    return label + f"{len(removed)} removed ({reasons})"
+
+
 def input_message(text, role="user"):
     return {"type": "message", "role": role, "content": [{
         "type": "input_text", "text": text,
@@ -2836,6 +2858,7 @@ class App:
             print(terminal_style("94") + f"[input={usage.get('input_tokens', '?')} output={usage.get('output_tokens', '?')}; "
                   f"cached={details.get('cached_tokens', '?')} cache_write={details.get('cache_write_tokens', '?')}; "
                   f"{elapsed:.1f}s; avg input={speeds[0]} output={speeds[1]} tokens/s; {tier_receipt}]" + terminal_style("0"))
+            print(terminal_style("94") + reasoning_report(body, final) + terminal_style("0"), flush=True)
             permitted = complete and mode == "PULSE" and len(tools) == 1 and tools[0].get("name") == "bash"
             keep_going = complete
             for tool in tools:
