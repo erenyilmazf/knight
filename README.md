@@ -285,6 +285,13 @@ returned items and any Bash result. `instructions` holds the current HUD
 (including the configured model), elapsed time, optional shape and temporary
 switch notices. The token counter includes both fields.
 
+With `reasoning_context` set to `current_turn`, Knight omits reasoning items
+before the last user-role message in the selected history. A human message,
+loaded text or Wire batch can start a new turn, even between Bash calls.
+An OFF row or a developer notice doesn't. With no included user message,
+Knight keeps the selected reasoning. `auto` and `all_turns` leave filtering
+to the API. F6 shows the outgoing reasoning bytes; the saved items stay on disk.
+
 Knight keeps tool images in the history across Bash steps. After a completed
 reply without a function call, images sent with that reply are replaced by
 notices in future inputs. The saved images remain until you remove them.

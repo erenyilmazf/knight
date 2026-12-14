@@ -475,7 +475,7 @@ def rounded_bash_result(text):
     return text
 
 
-def context_view(groups, cache_mode="explicit", off_groups=(), viewed_images=()):
+def context_view(groups, cache_mode="explicit", off_groups=(), viewed_images=(), reasoning_context="current_turn"):
     """Reading copy with one Wire notice before the first retained peer batch."""
     view, peer_notice = [], False
     viewed_images = set(viewed_images)
@@ -504,12 +504,30 @@ def context_view(groups, cache_mode="explicit", off_groups=(), viewed_images=())
             items = [input_message(WIRE_PEER_NOTICE, "developer"), *items]
             peer_notice = True
         view.append(context_input_items(items, cache_mode))
+    if reasoning_context == "current_turn":
+        # Walk backwards on the reading copy. An OFF message is a developer marker, not a user turn.
+        before_user = False
+        for row in reversed(view):
+            for i in range(len(row) - 1, -1, -1):
+                if row[i].get("role") == "user":
+                    before_user = True
+                elif before_user and row[i].get("type") == "reasoning":
+                    del row[i]
     return view, []
 
 
-def context_group_deltas(groups, cache_mode, off_groups=(), viewed_images=()):
-    """Exact bytes removed from an input array that retains its current HUD."""
-    view, _ = context_view(groups, cache_mode, off_groups, viewed_images)
+def selected_view(state, excluded=None):
+    """Use the same projection for the model, F6 rows and shape sizes."""
+    settings = state["settings"]
+    if excluded is None:
+        excluded = state.get("off_groups", [])
+    view, _ = context_view(state["groups"], settings["cache_mode"], excluded,
+                           state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
+    return view
+
+
+def context_group_deltas(groups, cache_mode, off_groups, view):
+    """History byte contributions for this selection, including shared OFF markers."""
     off_runs = off_group_runs(groups, off_groups)
     deltas = [len(payload_bytes(items)) if items else 0 for items in view]
     peers = [i for i, group in enumerate(groups) if group.get("kind") == "peer" and view[i]
@@ -598,11 +616,12 @@ def context_rows(state):
     """Build the context table and its size measurements."""
     rows = []
     cache_mode = state["settings"]["cache_mode"]
-    deltas = context_group_deltas(state["groups"], cache_mode, state.get("off_groups", []), state.get("viewed_images", []))
+    view = selected_view(state)
     off = set(state.get("off_groups", []))
+    deltas = context_group_deltas(state["groups"], cache_mode, off, view)
     for index, group in enumerate(state["groups"]):
-        reasoning = [item for item in group["items"] if item.get("type") == "reasoning"]
-        reasoning_bytes = len(payload_bytes(reasoning)) if reasoning and group['id'] not in off else 0
+        reasoning = [item for item in view[index] if item.get("type") == "reasoning"]
+        reasoning_bytes = len(payload_bytes(reasoning)) if reasoning else 0
         rows.append({
             "id": group["id"],
             "kind": group["kind"],
@@ -927,7 +946,7 @@ class Session:
 
     @with_state_lock
     def context(self):
-        view, _ = context_view(self.state["groups"], self.config["cache_mode"], self.state.get("off_groups", []), self.state.get("viewed_images", []))
+        view = selected_view(self.state)
         off = context_off_ids(self.state)
         self.input_groups = [
             g["id"] for g, items in zip(self.state["groups"], view)
@@ -1299,9 +1318,8 @@ def context_shape(state, width=64, mode='Entries'):
     removed = len(marks) - on - hidden
     retained = on + hidden
     percent = lambda n: f"{100*n/retained:.1f}%" if retained else "n/a"
-    cache = state['settings']['cache_mode']
     def input_size(excluded):
-        view, _ = context_view(groups, cache, excluded, state.get("viewed_images", []))
+        view = selected_view(state, excluded)
         return len(payload_bytes([item for row in view for item in row]))
     current = input_size(state.get('off_groups', []))
     all_on = input_size([])
@@ -1585,7 +1603,7 @@ def make_context_window(owner, read_only=False):
             self.tree.header().setStretchLastSection(True)
             self.input_bar_help = "Command text left, output text right. Filled = ON, outline = OFF. Width compares saved text bytes on one log scale. Other entries keep their total bar. The number and sorting use projected content KiB, including active images but not reasoning."
             self.tree.headerItem().setToolTip(4, self.input_bar_help)
-            self.tree.headerItem().setToolTip(5, "Included reasoning JSON bytes, not rendered tokens. With current_turn, earlier-turn reasoning is not rendered. Saved reasoning is unchanged.")
+            self.tree.headerItem().setToolTip(5, "Reasoning JSON bytes in the outgoing history, not tokens. With current_turn, Knight omits reasoning before the last included user message. Saved items stay on disk.")
             self.reader = QTextBrowser(); self.reader.setOpenLinks(False); self.reader.setOpenExternalLinks(False)
             self.reader.setMinimumWidth(330)
             self.splitter.addWidget(self.tree); self.splitter.addWidget(self.reader)
