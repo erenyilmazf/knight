@@ -1335,12 +1335,13 @@ def input_shape_items(state, stamp=None):
     return [input_message('\n'.join(lines), "developer")]
 
 
-def history_sizes(state, view):
+def history_sizes(state, view, all_on=None):
     def size(rows):
         return len(payload_bytes([item for row in rows for item in row]))
     current = size(view)
-    all_on = size(selected_view(state, [])) if state.get('off_groups') else current
-    return current, all_on
+    if not state.get('off_groups'):
+        return current, current
+    return current, size(all_on if all_on is not None else selected_view(state, []))
 
 
 def context_shape(state, width=64, mode='Entries'):
@@ -1531,9 +1532,9 @@ def make_context_window(owner, read_only=False):
                 return super().paint(painter, option, index)
             n = index.siblingAtColumn(0).data(Qt.ItemDataRole.UserRole)
             row = self.window.rows[n]
-            value = row['content_delta_bytes']
+            value = row['content_bytes']
             sizes = row['field_bytes']
-            if not sizes and (value <= 0 or not row['context_active'] or deletion_text(self.window.groups[n])):
+            if not sizes and (value <= 0 or deletion_text(self.window.groups[n])):
                 return super().paint(painter, option, index)
             opt = QStyleOptionViewItem(option)
             self.initStyleOption(opt, index)
@@ -1541,20 +1542,24 @@ def make_context_window(owner, read_only=False):
             style = opt.widget.style() if opt.widget else QApplication.style()
             painter.save()
             style.drawControl(QStyle.ControlElement.CE_ItemViewItem, opt, painter, opt.widget)
-            rect = opt.rect.adjusted(3, 2, -3, -2)
+            number_width = opt.fontMetrics.horizontalAdvance("0,000.0") + 6
+            rect = opt.rect.adjusted(number_width, 2, -3, -2)
             selected = bool(opt.state & QStyle.StateFlag.State_Selected)
             color = self.window.tree.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Highlight)
             color.setAlpha(65 if selected else 140)
+            if rect.width() < 10 or opt.fontMetrics.horizontalAdvance(text) + 5 > number_width:
+                rect.setWidth(0)
             if sizes:
                 middle = rect.center().x()
                 half = max(0, (rect.width() - 1) // 2)
-                painter.fillRect(middle, rect.top(), 1, rect.height(), color)
+                if half:
+                    painter.fillRect(middle, rect.top(), 1, rect.height(), color)
                 for field, size in sizes.items():
-                    if not size or not half:
+                    if not half:
                         continue
-                    width = max(1, round(half * math.log2(1 + size / 128) / self.field_scale))
+                    width = min(half, max(4, round(half * math.log2(1 + size / 128) / self.field_scale)))
                     x = middle - width if field == 'Command' else middle + 1
-                    if row['context_active'] and not self.window.groups[n].get(field.lower() + '_off'):
+                    if not self.window.groups[n].get(field.lower() + '_off'):
                         painter.fillRect(x, rect.top(), width, rect.height(), color)
                     else:
                         painter.setPen(color)
@@ -1619,7 +1624,7 @@ def make_context_window(owner, read_only=False):
             self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Runs", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
             self.order = QComboBox(); self.order.addItems(["Chronological", "Newest first", "Largest first", "Older + larger", "Newer + larger"])
-            self.order.setToolTip("Combined orders add time rank and Content KiB rank equally; lower total comes first, size breaks ties. Time is saved order. OFF rows retain their existing marker-size accounting. Type and text filters still apply.")
+            self.order.setToolTip("Largest first: ON rows first, then OFF, each largest to smallest. Combined orders add time and size ranks equally. OFF sizes show content if restored.")
             bar.addWidget(self.order)
             self.add_text_button = QPushButton("Add text…")
             self.add_text_button.clicked.connect(self.add_text)
@@ -1641,10 +1646,10 @@ def make_context_window(owner, read_only=False):
             self.tree.setFont(font)
             self.item_delegate = ContextItemDelegate(self)
             self.tree.setItemDelegate(self.item_delegate)
-            for i, width in enumerate((30, 120, 55, 85, 90, 100, 202)):
+            for i, width in enumerate((30, 120, 55, 85, 108, 82, 202)):
                 self.tree.setColumnWidth(i, width)
             self.tree.header().setStretchLastSection(True)
-            self.input_bar_help = "Command text left, output text right. Filled = ON, outline = OFF. Width compares saved text bytes on one log scale. Other entries keep their total bar. The number and sorting use projected content KiB, including active images but not reasoning."
+            self.input_bar_help = "Command left, output right. Filled = field ON, outline = field OFF, even on grey OFF rows. Width compares saved text bytes. For OFF rows, Content KiB estimates size if restored with these switches, excluding reasoning."
             self.tree.headerItem().setToolTip(4, self.input_bar_help)
             self.tree.headerItem().setToolTip(5, "Reasoning JSON bytes in the outgoing history, not tokens. With current_turn, Knight omits reasoning before the last included user message. Saved items stay on disk.")
             self.reader = QTextBrowser(); self.reader.setOpenLinks(False); self.reader.setOpenExternalLinks(False)
@@ -1658,6 +1663,19 @@ def make_context_window(owner, read_only=False):
             self.name_button = QPushButton("Name checked…")
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
+            self.tool_buttons = []
+            for label, choice, enable, tip in (
+                ("ON: Command", "Command", True, "Turn the entry ON. Command ON, Output OFF."),
+                ("ON: Output", "Output", True, "Turn the entry ON. Command OFF, Output ON."),
+                ("Swap C/O", "Swap", False, "Exchange the two text switches. Leave whole entries as they are."),
+                ("Swap + ON", "Swap", True, "Exchange the two text switches and turn the entries ON."),
+                ("Keep smaller", "Smaller", False, "Keep the shorter saved text by UTF-8 bytes. Skip ties and empty text. Leave whole switches alone."),
+            ):
+                button = QPushButton(label)
+                button.setToolTip(tip + " Checked rows with both texts only. Skip [human omission]. No change to speech or stored images.")
+                button.clicked.connect(partial(self.set_checked_tools, choice, enable))
+                bottom.addWidget(button)
+                self.tool_buttons.append(button)
             layout.addLayout(bottom)
             bottom = QHBoxLayout()
             self.footer = QLabel(); self.footer.setWordWrap(True)
@@ -1821,7 +1839,7 @@ def make_context_window(owner, read_only=False):
             allowed = not self.read_only and not self._deleting and not getattr(self.owner, 'busy', False)
             self.add_text_button.setEnabled(allowed)
             for button in (self.off_checked_button, self.on_checked_button,
-                           self.name_button, self.delete_button):
+                           self.name_button, self.delete_button, *self.tool_buttons):
                 button.setEnabled(allowed and bool(self.checked))
 
         def set_checked_active(self, active):
@@ -1830,6 +1848,15 @@ def make_context_window(owner, read_only=False):
             return self.change_context(ids, lambda: self.owner.set_context_active(
                 ids, active, expected=expected, expected_switches=self.inclusion_fingerprint,
                 field=self.switch_field.currentText(), push=False))
+
+        def set_checked_tools(self, choice, enable):
+            ids = sorted(self.checked, key=self.positions.get)
+            expected = {n: self.fingerprints[n] for n in ids}
+            count = self.change_context(ids, lambda: self.owner.set_tool_fields(
+                ids, choice, enable=enable, expected=expected, expected_switches=self.inclusion_fingerprint))
+            if self.last_error is None:
+                self.update_footer()
+                self.footer.setText(f"{int(count)} changed · " + self.footer.text())
 
         def name_checked(self):
             names = {self.groups[n].get('label', '') for n in self.checked}
@@ -1849,9 +1876,10 @@ def make_context_window(owner, read_only=False):
                     raise ValueError('Session changed; reopen this view.')
                 QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
                 changed = action()
-                self.changed = self.changed or changed
                 self.last_error = None
-                self.reload()
+                if changed:
+                    self.changed = True
+                    self.reload()
                 return changed
             except (Exception, KeyboardInterrupt) as error:
                 if self.owner.session.state is not previous:
@@ -1877,7 +1905,17 @@ def make_context_window(owner, read_only=False):
             self.shape_snapshot = snapshot
             view = selected_view(snapshot)
             self.rows = context_sizes(snapshot, view)
-            self.shape_sizes = history_sizes(snapshot, view)
+            off = set(snapshot.get('off_groups', []))
+            all_on = selected_view(snapshot, []) if off else view
+            self.shape_sizes = history_sizes(snapshot, view, all_on)
+            for group, items in zip(groups, all_on):
+                row = self.rows[group['id']]
+                row['context_active'] = group['id'] not in off
+                if row['context_active']:
+                    row['content_bytes'] = row['content_delta_bytes']
+                else:
+                    content = [item for item in items if item.get('type') != 'reasoning']
+                    row['content_bytes'] = len(payload_bytes(content)) if content else 0
             self.last_switch = {}
             for edit in snapshot.get('switch_edits', []):
                 for direction in ('on', 'off'):
@@ -1888,13 +1926,11 @@ def make_context_window(owner, read_only=False):
             self.groups = {g['id']: g for g in groups}
             self.fingerprints = {g['id']: payload_bytes(g) for g in groups}
             self.positions = {g['id']: i for i, g in enumerate(groups)}
-            self.item_delegate.maximum = max((max(0, r['content_delta_bytes']) for r in self.rows.values()), default=0)
+            self.item_delegate.maximum = max((r['content_bytes'] for r in self.rows.values()), default=0)
             self.parts, self.targets = {}, {}
             largest_field = 1
-            off = set(snapshot.get('off_groups', []))
             for n, group in self.groups.items():
                 self.rows[n]['record_bytes'] = len(self.fingerprints[n])
-                self.rows[n]['context_active'] = n not in off
                 sizes = self.rows[n]['field_bytes'] = {}
                 sections = context_sections(group, with_targets=True, field_bytes=sizes)
                 self.parts[n] = [row[:3] for row in sections]
@@ -1920,11 +1956,11 @@ def make_context_window(owner, read_only=False):
             if order in (1, 4):
                 ids.reverse()
             if order == 2:
-                ids.sort(key=lambda n: self.rows[n]['content_delta_bytes'], reverse=True)
+                ids.sort(key=lambda n: (not self.rows[n]['context_active'], -self.rows[n]['content_bytes']))
             elif order in (3, 4):
                 time_rank = {n: rank for rank, n in enumerate(ids)}
                 size_rank = {n: rank for rank, n in enumerate(sorted(
-                    ids, key=lambda n: self.rows[n]['content_delta_bytes'], reverse=True))}
+                    ids, key=lambda n: self.rows[n]['content_bytes'], reverse=True))}
                 ids.sort(key=lambda n: (time_rank[n] + size_rank[n], size_rank[n]))
             self._updating = True; self.tree.blockSignals(True)
             self.tree.clear(); self.nodes = {}
@@ -1948,11 +1984,11 @@ def make_context_window(owner, read_only=False):
                     kind = '* ' + kind
                     preview = f'[{label}: {on}/{total} ON] {preview}'
                 stamp = (g.get('time') or '?')[:16].replace('T', ' ')
-                item = QTreeWidgetItem(["", stamp, context_call_number(g), kind, f"{r['content_delta_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
+                item = QTreeWidgetItem(["", stamp, context_call_number(g), kind, f"{r['content_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
                 item.setData(0, Qt.ItemDataRole.UserRole, n)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
-                item.setToolTip(4, f"Input change: {r['input_delta_bytes']:,} bytes\nSaved entry: {r['record_bytes']:,} bytes\n{self.input_bar_help}")
+                item.setToolTip(4, f"Content if ON: {r['content_bytes']:,} bytes\nSaved entry: {r['record_bytes']:,} bytes\n{self.input_bar_help}")
                 item.setToolTip(5, self.tree.headerItem().toolTip(5))
                 item.setToolTip(6, f"Group {n}\n{preview}")
                 if not r['context_active']:
@@ -2019,7 +2055,8 @@ def make_context_window(owner, read_only=False):
             chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre{white-space:pre-wrap;font-family:monospace;} .body{white-space:pre-wrap;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
             call = context_call_number(g)
             heading = f"Group {n}" + (f" · API {call}" if call else "")
-            heading += f" · Content: {r['content_delta_bytes']/1024:,.1f} KiB · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
+            label = "Content" if r['context_active'] else "Content if ON"
+            heading += f" · {label}: {r['content_bytes']/1024:,.1f} KiB · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
             if not r['context_active']:
                 heading += " · WHOLE ENTRY OFF"
             if n in self.last_switch:
@@ -2694,7 +2731,7 @@ class App:
         return result
 
 
-    def record_git(self, event, group=None, push=False, required=False, force=False):
+    def record_git(self, event, group=None, push=False, required=False, force=False, *, already_saved=False):
         """Record the whole saved session; publication failures leave local commits.
 
         Only this session and its context_edges.tsv are staged. Normal Git hooks remain enabled.
@@ -2728,7 +2765,8 @@ class App:
         local_ok, stage = False, "GIT"
         try:
             with s.state_lock:
-                s.save()
+                if not already_saved:
+                    s.save()
                 # Locate Git from the session, NOT from the agent's Bash cwd.
                 root = Path(git(s.path, "rev-parse", "--show-toplevel")).resolve()
                 relative = s.state_path.resolve().relative_to(root).as_posix()
@@ -3008,20 +3046,70 @@ class App:
         print("contentΔ=request byte change excluding opaque reasoning; reasoning=included opaque JSON bytes; neither is tokens; rows are not additive; record=compact saved group; "
               "raw=cold full tool output outside active items.")
 
-    @with_state_lock
-    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
+    def _switch_targets(self, ids, expected, expected_switches):
         s = self.session
         if self.busy or s.state.get('pending'):
             raise ValueError("Wait for the current call to finish")
         selected = set(ids)
         groups = {g['id']: g for g in s.state['groups']}
-        if type(active) is not bool or not selected or not selected <= groups.keys():
-            raise ValueError("Choose existing entries and True or False")
+        if not selected or not selected <= groups.keys():
+            raise ValueError("Choose existing entries")
         switches = payload_bytes(s.state.get('off_groups', []))
         if expected_switches is not None and expected_switches != switches:
             raise ValueError("Context switches changed; refresh")
         if expected is not None and any(expected.get(n) != payload_bytes(groups[n]) for n in selected):
             raise ValueError("Context changed; refresh")
+        return selected, groups
+
+    @with_state_lock
+    def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_switches=None, push=False):
+        """Change paired text switches together. Optionally restore those whole entries."""
+        if choice not in ("Command", "Output", "Swap", "Smaller") or type(enable) is not bool:
+            raise ValueError("Choose Command, Output, Swap or Smaller and a boolean enable")
+        selected, groups = self._switch_targets(ids, expected, expected_switches)
+        off = set(self.session.state.get('off_groups', []))
+        changed = []
+        for n in sorted(selected):
+            group = groups[n]
+            if group['kind'] != 'request':
+                continue
+            if not any(switchable_paths(group, 'Command')) or not any(switchable_paths(group, 'Output')):
+                continue
+            keep = choice
+            if choice == 'Smaller':
+                sizes = {}
+                context_sections(group, field_bytes=sizes)
+                if not min(sizes.values()) or sizes['Command'] == sizes['Output']:
+                    continue
+                keep = min(sizes, key=sizes.get)
+            if choice == 'Swap':
+                hide_command, hide_output = group.get('output_off'), group.get('command_off')
+            else:
+                hide_command, hide_output = keep == 'Output', keep == 'Command'
+            updated = group.copy()
+            for key, hidden in (('command_off', hide_command), ('output_off', hide_output)):
+                if hidden:
+                    updated[key] = True
+                else:
+                    updated.pop(key, None)
+            if updated != group or (enable and n in off):
+                groups[n] = updated
+                changed.append(n)
+        if not changed:
+            return 0
+        event = 'tool fields ' + choice + (' + ON ' if enable else ' ') + compact_group_ids(changed)
+        if enable and off.intersection(changed):
+            self.record_git('before ' + event, required=True, already_saved=True)
+            off.difference_update(changed)
+        self._save_switches(sorted(off), event, push, groups=list(groups.values()))
+        return len(changed)
+
+    @with_state_lock
+    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
+        if type(active) is not bool:
+            raise ValueError("Use True or False")
+        selected, groups = self._switch_targets(ids, expected, expected_switches)
+        s = self.session
         if field != "Whole entry":
             if field not in ("Command", "Output"):
                 raise ValueError("Choose Whole entry, Command or Output")
@@ -3071,11 +3159,12 @@ class App:
         return changed
 
     @with_state_lock
-    def _save_switches(self, off_groups, event, push=False):
+    def _save_switches(self, off_groups, event, push=False, *, groups=None):
         s = self.session
         previous = s.state
-        s.state = dict(previous)
-        s.state['off_groups'] = off_groups
+        s.state = dict(previous, off_groups=off_groups)
+        if groups is not None:
+            s.state['groups'] = groups
         update_context_changes(s.state, previous)
         old_off = context_off_ids(previous)
         new_off = context_off_ids(s.state)
@@ -3091,13 +3180,13 @@ class App:
             s.state['context_activity'] = activity
             edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
             s.state['switch_edits'] = previous.get('switch_edits', []) + [edit]
-        note_interaction(s.state)
+            note_interaction(s.state)
         try:
             s.save()
         except BaseException:
             s.state = previous
             raise
-        if not self.record_git(event, push=push):
+        if not self.record_git(event, push=push, already_saved=True):
             raise ValueError("Memory change saved; Git recording/sync is still due")
 
 

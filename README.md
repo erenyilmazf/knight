@@ -318,8 +318,23 @@ Knight on a graphical Linux desktop and press F6:
 .venv/bin/python -m pip install PyQt6
 ```
 
-Check a row, choose **Command** or **Output**, then **Turn off checked** or
-**Turn on checked**. Choose **Whole entry** to switch both together.
+Check rows, choose **Whole entry**, **Command** or **Output**, then use
+**Turn off checked** or **Turn on checked**. Switching the whole entry
+preserves the two text switches underneath it.
+
+The shortcuts act on checked command/output pairs, including checked rows
+outside the filter. They ignore the dropdown. Missing pairs and pairs with
+`[human omission]` instead of switchable text are skipped.
+
+- **ON: Command** or **ON: Output** restores the entry, keeps that text on
+  and turns the other text off.
+- **Swap C/O** exchanges the two switches without changing the whole entry.
+  **Swap + ON** also turns the entry on.
+- **Keep smaller** keeps the shorter saved text in each pair by UTF-8 bytes.
+  Ties, empty text and whole-entry switches stay as they are.
+
+These shortcuts change switches, not saved text. Turning off output text
+alone does not hide a separate image or remove the assistant’s words.
 
 - Ctrl+F, type a saved group ID, then press Enter to clear the filters and
   scroll to that row. Typing without Enter still searches text. Jumping does
@@ -329,8 +344,12 @@ Check a row, choose **Command** or **Output**, then **Turn off checked** or
   `input_shape` on, the model sees edit counts for the last six complete
   ten-minute intervals. `19:20=7` means seven whole-entry edits from 19:20
   up to 19:30 local time. `?` means a full interval wasn't recorded.
-- The left size bar is the command; the right is its output. Filled means on,
-  outlined means off. You can still read and edit the saved text.
+- The left bar is command text, the right bar output text. Filled means ON,
+  outlined means OFF, even on a grey OFF row. Width compares saved text bytes.
+- On an OFF row, **Content KiB** estimates the content if restored with its
+  current switches, excluding reasoning. It is not a token count or an exact
+  change to total input. **Largest first** sorts ON and OFF rows separately,
+  ON first. The terminal table still shows the current input deltas.
 - **Remove image** beside a stored tool image replaces just that image with
   `[Image removed]`. The command, result text and original file stay. Knight
   checks the entry into local Git before removal; a push is not required.
