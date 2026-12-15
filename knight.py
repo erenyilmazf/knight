@@ -535,7 +535,7 @@ def context_view(groups, cache_mode="explicit", off_groups=(), viewed_images=(),
                     before_user = True
                 elif before_user and row[i].get("type") == "reasoning":
                     del row[i]
-    return view, []
+    return view
 
 
 def selected_view(state, excluded=None):
@@ -543,9 +543,8 @@ def selected_view(state, excluded=None):
     settings = state["settings"]
     if excluded is None:
         excluded = state.get("off_groups", [])
-    view, _ = context_view(state["groups"], settings["cache_mode"], excluded,
-                           state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
-    return view
+    return context_view(state["groups"], settings["cache_mode"], excluded,
+                        state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
 
 
 def context_group_deltas(groups, cache_mode, off_groups, view):
@@ -634,36 +633,46 @@ def group_flags(group):
     return list(dict.fromkeys(flags))
 
 
-def context_rows(state):
-    """Build the context table and its size measurements."""
-    rows = []
+def context_sizes(state, view):
+    groups = state["groups"]
     cache_mode = state["settings"]["cache_mode"]
-    view = selected_view(state)
-    off = set(state.get("off_groups", []))
-    deltas = context_group_deltas(state["groups"], cache_mode, off, view)
-    for index, group in enumerate(state["groups"]):
-        reasoning = [item for item in view[index] if item.get("type") == "reasoning"]
+    deltas = context_group_deltas(groups, cache_mode, state.get("off_groups", []), view)
+    sizes = {}
+    for group, items, delta in zip(groups, view, deltas):
+        reasoning = [item for item in items if item.get("type") == "reasoning"]
         reasoning_bytes = len(payload_bytes(reasoning)) if reasoning else 0
+        sizes[group["id"]] = {
+            "input_delta_bytes": delta,
+            "content_delta_bytes": delta - reasoning_bytes,
+            "reasoning_bytes": reasoning_bytes,
+        }
+    return sizes
+
+
+def context_rows(state):
+    """Terminal table and JSON output."""
+    sizes = context_sizes(state, selected_view(state))
+    off = set(state.get("off_groups", []))
+    rows = []
+    for group in state["groups"]:
+        flags = group_flags(group)
+        if group["id"] in off:
+            flags.append("CTX:OFF")
         rows.append({
             "id": group["id"],
             "kind": group["kind"],
             "time": group.get("time"),
             "call": group.get("call"),
-            "input_delta_bytes": deltas[index],
-            "content_delta_bytes": deltas[index] - reasoning_bytes,
-            "reasoning_bytes": reasoning_bytes,
+            **sizes[group["id"]],
             "record_bytes": len(payload_bytes(group)),
             "raw_output_bytes": len(group.get("raw_output", "").encode("utf-8")),
-            "flags": group_flags(group),
+            "flags": flags,
             "preview": group_preview(group),
+            "context_active": group["id"] not in off,
         })
-        rows[-1]['context_active'] = group['id'] not in off
-        if group['id'] in off:
-            rows[-1]['flags'].append('CTX:OFF')
     return rows
 
 
-# INPLACE_DELETIONS_V1: position comes from list order, not deletion time.
 def compact_group_ids(ids):
     """Compress consecutive IDs without sorting their recorded order."""
     runs = []
@@ -675,7 +684,6 @@ def compact_group_ids(ids):
     return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
-# POSITIONAL_MARKERS_V2: store deletion facts once; render the short line on read.
 def marker_rows(group):
     rows = (group.get("gap_rows") if group.get("kind") == "gap"
             else group.get("deletion_rows"))
@@ -955,7 +963,7 @@ class Session:
             return 0
 
         # group() saves the imported text and dedup IDs together via atomic_json.
-        # Keep IDs after /delete; deliberately trimmed peer text must not return.
+        # Keep IDs after deletion so trimmed peer text cannot return.
         previous = self.state
         self.state = dict(previous, groups=list(previous["groups"]),
                           wire_seen_ids=[*previous.get("wire_seen_ids", []),
@@ -1010,7 +1018,6 @@ class Session:
         self.lock.close()
 
 
-# CONSOLE_INPUT_V1: human input uses the owning console and its existing session.
 def input_application(owner):
     if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY') or os.environ.get('QT_QPA_PLATFORM')):
         return None
@@ -1052,8 +1059,6 @@ def load_context_files(owner, human=False, parent=None):
     return loaded
 
 
-# CONTEXT_WINDOW_V1: local view inside the owning console; no second session writer.
-# MANUAL_CONTEXT_EDIT_V1: edit historical text through the owning console.
 def edit_json(text):
     for opening, closing in (("[Quoted Wire peer messages]", "[End quoted Wire peer messages]"),
                              ("[Wire peer messages]", "[End Wire peer messages]")):
@@ -1330,31 +1335,43 @@ def input_shape_items(state, stamp=None):
     return [input_message('\n'.join(lines), "developer")]
 
 
+def history_sizes(state, view):
+    def size(rows):
+        return len(payload_bytes([item for row in rows for item in row]))
+    current = size(view)
+    all_on = size(selected_view(state, [])) if state.get('off_groups') else current
+    return current, all_on
+
+
 def context_shape(state, width=64, mode='Entries'):
-    """Chronological inclusion map; measure normal history projection, not disk size."""
+    text, _, _ = shape_display(state, width, mode)
+    return text
+
+
+def shape_display(state, width=64, mode='Entries', sizes=None):
     if mode not in {'Entries', 'Deleted span', 'Shape only'}:
         raise ValueError('Unknown shape view')
     rows = context_shape_rows(state, width, logarithmic=mode != 'Entries')
     graphics = [''.join(token for _, token in row) for row in rows]
-    if mode == 'Shape only':
-        return '\n'.join(graphics)
     groups = state.get('groups', [])
     marks = [token for row in rows for _, token in row]
     on, hidden = marks.count('|'), marks.count('-')
     removed = len(marks) - on - hidden
     retained = on + hidden
     percent = lambda n: f"{100*n/retained:.1f}%" if retained else "n/a"
-    def input_size(excluded):
-        view = selected_view(state, excluded)
-        return len(payload_bytes([item for row in view for item in row]))
-    current = input_size(state.get('off_groups', []))
-    all_on = input_size([])
+    summary = (f"ON {on:,}/{retained:,} ({percent(on)}) | OFF {hidden:,}/{retained:,} ({percent(hidden)})"
+               f" | deletion markers: {removed:,}")
+    if mode == 'Shape only':
+        return '\n'.join(graphics), rows, summary
+    if sizes is None:
+        sizes = history_sizes(state, selected_view(state))
+    current, all_on = sizes
     last = next((g['time'] for g in reversed(groups) if g.get('time')), 'unknown')
     lines = [
         f"Session {state.get('id', '?')} | API calls: {state.get('calls', 0):,}",
         f"Session created: {state.get('created_at', 'unknown')}",
         f"Last group time: {last}",
-        f"Retained entries: ON {on:,}/{retained:,} ({percent(on)}) | OFF {hidden:,}/{retained:,} ({percent(hidden)}) | deletion markers: {removed:,}",
+        f"Retained entries: {summary}",
         f"history JSON: selected {current:,} / all retained ON {all_on:,} UTF-8 bytes ({100*current/all_on:.1f}%)",
         "Messages, past commands/results and notices only; not the full request, disk size or tokens.",
         "OLDER -> NEWER, left to right then down; width is groups/log deleted count, not bytes or time."
@@ -1366,7 +1383,7 @@ def context_shape(state, width=64, mode='Entries'):
         lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  " + graphic)
     if not groups:
         lines.append('(no saved entries)')
-    return '\n'.join(lines)
+    return '\n'.join(lines), rows, summary
 
 
 def make_context_window(owner, read_only=False):
@@ -1752,13 +1769,10 @@ def make_context_window(owner, read_only=False):
         def render_shape(self):
             self.shape_view.cancel_check_drag()
             mode = self.shape_mode.currentText()
-            snapshot = self.shape_snapshot
-            rows = context_shape_rows(snapshot, logarithmic=mode != 'Entries')
-            graphics = '\n'.join(''.join(token for _, token in row) for row in rows)
-            annotated = context_shape(snapshot, mode='Entries' if mode == 'Entries' else 'Deleted span')
+            text, rows, summary = shape_display(self.shape_snapshot, mode=mode, sizes=self.shape_sizes)
             scroll = self.shape_view.verticalScrollBar().value()
-            self.shape_view.setPlainText(graphics if mode == 'Shape only' else annotated)
-            self.shape_summary.setText(annotated.splitlines()[3].replace('Retained entries: ', ''))
+            self.shape_view.setPlainText(text)
+            self.shape_summary.setText(summary)
             # Match the rendered tail rows to their explicit snapshot tokens.
             # Qt block positions handle Unicode/UTF-16 in preceding headings.
             targets = {}
@@ -1861,6 +1875,9 @@ def make_context_window(owner, read_only=False):
                 snapshot = copy.deepcopy(self.owner.session.state)
             groups = snapshot['groups']
             self.shape_snapshot = snapshot
+            view = selected_view(snapshot)
+            self.rows = context_sizes(snapshot, view)
+            self.shape_sizes = history_sizes(snapshot, view)
             self.last_switch = {}
             for edit in snapshot.get('switch_edits', []):
                 for direction in ('on', 'off'):
@@ -1871,11 +1888,13 @@ def make_context_window(owner, read_only=False):
             self.groups = {g['id']: g for g in groups}
             self.fingerprints = {g['id']: payload_bytes(g) for g in groups}
             self.positions = {g['id']: i for i, g in enumerate(groups)}
-            self.rows = {r['id']: r for r in context_rows(snapshot)}
             self.item_delegate.maximum = max((max(0, r['content_delta_bytes']) for r in self.rows.values()), default=0)
             self.parts, self.targets = {}, {}
             largest_field = 1
+            off = set(snapshot.get('off_groups', []))
             for n, group in self.groups.items():
+                self.rows[n]['record_bytes'] = len(self.fingerprints[n])
+                self.rows[n]['context_active'] = n not in off
                 sizes = self.rows[n]['field_bytes'] = {}
                 sections = context_sections(group, with_targets=True, field_bytes=sizes)
                 self.parts[n] = [row[:3] for row in sections]
@@ -2257,7 +2276,6 @@ def open_context_window(owner):
         window.deleteLater()
 
 
-# WIRE_REMOTE_V3 source=086d95e19f651ca9092e6cf650277c6526eaa5951d34e28b0bcd6191c3eaa9f4
 def pulse_socket_path(state_path):
     root = Path('/tmp') / f'inventionlab-control-{os.getuid()}'
     token = hashlib.sha256(str(Path(state_path).resolve()).encode()).hexdigest()[:24]
@@ -2676,7 +2694,6 @@ class App:
         return result
 
 
-    # SESSION_GIT_V1: version existing session.json, never a second transcript.
     def record_git(self, event, group=None, push=False, required=False, force=False):
         """Record the whole saved session; publication failures leave local commits.
 
@@ -2777,65 +2794,66 @@ class App:
             return False
 
     def one(self, mode="CHAT", remaining=1):
-        s = self.session
+        session = self.session
         self.receive_text()
         self.busy, self.pause = True, False
         group = None
         try:
-            with s.state_lock:
-                c = dict(s.config)
-                s.receive_wire()
+            with session.state_lock:
+                settings = dict(session.config)
+                session.receive_wire()
                 body = self.body(mode, remaining)
-                input_groups = tuple(s.input_groups)
+                input_groups = tuple(session.input_groups)
                 image_calls = [item["call_id"] for item in body["input"]
                                if item.get("type") == "function_call_output"
                                and isinstance(item.get("output"), list)
                                and any(part.get("type") == "input_image" for part in item["output"])]
-                selection = context_selection(s.state)
-                input_at = s.state.get("last_interaction_at")
+                selection = context_selection(session.state)
+                last_interaction_at = session.state.get("last_interaction_at")
                 # Messages arriving during the count belong AFTER this frozen input's response.
-                position = len(s.state["groups"])
-                reserved = s._new_group("request", [], mode)
+                response_position = len(session.state["groups"])
+                reserved_group = session._new_group("request", [], mode)
             try:
                 counted = self.preflight(body)
                 if counted is None or self.pause:
                     return False
-                with s.state_lock:
-                    s.state["groups"].insert(position, reserved)
-                    group = reserved
-                    s.state["calls"] += 1
-                    number = s.state["calls"]
-                    group.update(call=number, mode=mode, model=c["model"], effort=c["effort"], input_counted=counted,
+                with session.state_lock:
+                    session.state["groups"].insert(response_position, reserved_group)
+                    group = reserved_group
+                    session.state["calls"] += 1
+                    number = session.state["calls"]
+                    group.update(call=number, mode=mode, model=settings["model"],
+                                 effort=settings["effort"], input_counted=counted,
                                  requested_service_tier=body["service_tier"])
-                    group["request_sha256"] = hashlib.sha256(payload_bytes(dict(body, stream=True))).hexdigest()
-                    s.state["pending"] = {"stage": "api", "group": group["id"]}
-                    s.save()
+                    session.state["pending"] = {"stage": "api", "group": group["id"]}
+                    session.save()
             finally:
                 if group is None:
-                    with s.state_lock:
+                    with session.state_lock:
                         # A later message may already have a saved ID. Never renumber it.
-                        if s.state["next_group_id"] == reserved["id"] + 1:
-                            s.state["next_group_id"] = reserved["id"]
-            print(terminal_style("94") + f"\n[{s.state['id']} api {number}; {'text' if mode == 'CHAT' else mode.lower()}; {c['model']}; {c['effort']}]" + terminal_style("0"), flush=True)
+                        if session.state["next_group_id"] == reserved_group["id"] + 1:
+                            session.state["next_group_id"] = reserved_group["id"]
+            print(terminal_style("94") + f"\n[{session.state['id']} api {number}; {'text' if mode == 'CHAT' else mode.lower()}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
             started = time.monotonic()
-            path = s.path / "context_edges.tsv"
-            graph = path.read_text(encoding="utf-8") if path.exists() else "source_entry\ttarget_entry\n"
-            graph += "".join(f"{source}\t{group['id']}\n" for source in input_groups)
-            path.write_text(graph, encoding="utf-8")
-            with s.state_lock:
-                previous = s.state
-                s.state = dict(previous, previous_context=dict(selection, call=number))
+            with (session.path / "context_edges.tsv").open("a", encoding="utf-8") as graph:
+                if graph.tell() == 0:
+                    graph.write("source_entry\ttarget_entry\n")
+                for source_id in input_groups:
+                    graph.write(f"{source_id}\t{group['id']}\n")
+            with session.state_lock:
+                previous = session.state
+                session.state = dict(previous, previous_context=dict(selection, call=number))
                 try:
-                    s.save()
+                    session.save()
                 except BaseException:
-                    s.state = previous
+                    session.state = previous
                     raise
             final = self.api.generate(body)
-            with s.state_lock:
+            with session.state_lock:
                 received_at = now()
-                if s.state.get("last_interaction_at") == input_at:
-                    s.state.pop("pending_input_gap_seconds", None)
-                s.state["last_response_at"] = received_at
+                if session.state.get("last_interaction_at") == last_interaction_at:
+                    session.state.pop("pending_input_gap_seconds", None)
+                session.state["last_response_at"] = received_at
                 elapsed = time.monotonic() - started
                 group.update(response_id=final.get("id"), status=final.get("status"),
                              usage=final.get("usage"), api_seconds=elapsed, service_tier=final.get("service_tier"))
@@ -2850,15 +2868,15 @@ class App:
                 if complete:
                     group["items"].extend(output)
                     if image_calls and not tools:
-                        s.state["viewed_images"] = sorted(set(s.state.get("viewed_images", [])) | set(image_calls))
+                        session.state["viewed_images"] = sorted(set(session.state.get("viewed_images", [])) | set(image_calls))
                 else:
                     group["partial_output"] = without_reasoning(output)
                     message = "[Previous response incomplete or failed; no commands executed. Partial output is saved in this group.]\n"
                     message += json.dumps({key: final.get(key) for key in ("status", "error", "incomplete_details")}, ensure_ascii=False)
                     group["items"].append(input_message(message))
                     print(message, flush=True)
-                s.state["pending"] = {"stage": "response", "group": group["id"]}
-                s.save()
+                session.state["pending"] = {"stage": "response", "group": group["id"]}
+                session.save()
             text = "\n".join(visible_text(item) for item in output if item.get("type") == "message")
             if text:
                 self.last_reply = f"[Reply from API {number}]\n{text}"
@@ -2888,9 +2906,9 @@ class App:
                         result = f"NOT EXECUTED: invalid command arguments: {error}"
                         keep_going = False
                     else:
-                        with s.state_lock:
-                            s.state["pending"] = {"stage": "command", "group": group["id"]}
-                            s.save()
+                        with session.state_lock:
+                            session.state["pending"] = {"stage": "command", "group": group["id"]}
+                            session.save()
                         outcome = self.command(script, group)
                         result = command_output(outcome)
                         keep_going = not outcome["interrupted"] and not outcome["timed_out"]
@@ -2898,26 +2916,26 @@ class App:
                     keep_going = False
                     if self.pause:
                         result = "NOT EXECUTED: human paused the batch."
-                with s.state_lock:
+                with session.state_lock:
                     group["items"].append({"type": "function_call_output",
                                            "call_id": tool["call_id"], "output": result})
-                    s.save()
-            with s.state_lock:
-                s.state["pending"] = None
-                s.save()
+                    session.save()
+            with session.state_lock:
+                session.state["pending"] = None
+                session.save()
             # Text-only completion is a pulse too; it does not end the batch.
             return keep_going and not self.pause
         except (APIError, ValueError, OSError, EOFError, KeyboardInterrupt) as error:
             message = "Interrupted locally" if isinstance(error, KeyboardInterrupt) else str(error)
             text = f"{message}\nback in text; no automatic retry."
             print("\n" + text)
-            with s.state_lock:
+            with session.state_lock:
                 if group is None:
-                    group = s.group("notice", [])
+                    group = session.group("notice", [])
                 group["error"] = message
                 group["items"].append(input_message(text))
-                s.recover_pending()
-                s.save()
+                session.recover_pending()
+                session.save()
             return False
         finally:
             self.busy = self.pause = False
