@@ -3272,11 +3272,7 @@ class App:
         if key not in DEFAULTS:
             raise ValueError("Unknown setting; see session.config")
         old = config[key]
-        if type(old) is bool and isinstance(value, str):
-            if value.lower() not in {"true", "false", "on", "off"}:
-                raise ValueError("Use true/false or on/off")
-            value = value.lower() in {"true", "on"}
-        elif type(old) is int:
+        if type(old) is int:
             value = int(value)
         if key == "service_tier":
             value = value.lower()
