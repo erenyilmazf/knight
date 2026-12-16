@@ -547,28 +547,79 @@ def selected_view(state, excluded=None):
                         state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
 
 
-def context_group_deltas(groups, cache_mode, off_groups, view):
-    """History byte contributions for this selection, including shared OFF markers."""
-    off_runs = off_group_runs(groups, off_groups)
-    deltas = [len(payload_bytes(items)) if items else 0 for items in view]
-    peers = [i for i, group in enumerate(groups) if group.get("kind") == "peer" and view[i]
-             and group["id"] not in off_runs]
-    if len(peers) > 1:
-        # Removing the first batch moves the one notice to the next batch.
-        notice = context_input_items([input_message(WIRE_PEER_NOTICE, "developer")], cache_mode)
-        deltas[peers[0]] -= len(payload_bytes(notice))
-    # Account for shrinking markers and runs joined by removing a separator.
-    off_size = lambda ids: len(payload_bytes(context_input_items(off_group_items(ids), cache_mode))) if ids else 0
-    for index, group in enumerate(groups):
-        run = off_runs.get(group['id'])
-        if run:
-            deltas[index] = off_size(run) - off_size([n for n in run if n != group['id']])
-        if 0 < index < len(groups) - 1:
-            left = off_runs.get(groups[index - 1]['id'])
-            right = off_runs.get(groups[index + 1]['id'])
-            if left and right and left != right:
-                deltas[index] += off_size(left) + off_size(right) - off_size(left + right)
-    return deltas
+def message_parts(group, item):
+    """Yield saved text, its location and any Wire record, before UI formatting."""
+    content = item.get("content", [])
+    if isinstance(content, str):
+        parts = [(content, ("content",))]
+    else:
+        parts = []
+        for index, part in enumerate(content):
+            if not isinstance(part, dict) or part.get("type") not in {"input_text", "output_text", "text", "refusal"}:
+                parts.append((None, ()))
+                continue
+            key = "text" if "text" in part else "refusal"
+            text = part.get(key, "")
+            if isinstance(text, str):
+                parts.append((text, ("content", index, key)))
+    for text, path in parts:
+        if text and group.get("kind") == "peer" and item.get("role") == "user":
+            try:
+                records, opening, _ = edit_json(text)
+            except (ValueError, TypeError):
+                opening = ""
+            if opening and isinstance(records, list) and all(isinstance(r, dict) and isinstance(r.get("text"), str) for r in records):
+                for index, record in enumerate(records):
+                    yield record["text"], path + (index, "text"), record
+                continue
+        yield text, path, None
+
+
+def tool_value(item):
+    """Return the bare command or result text, its storage path and any result details."""
+    command = item["type"] == "function_call"
+    if command:
+        value, path, key = item.get("arguments", ""), ("arguments",), "command"
+    else:
+        output = item.get("output", "")
+        value, key = tool_text(output), "output"
+        path = ("output", 0, "text") if isinstance(output, list) else ("output",)
+    try:
+        data = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        data = value
+    if isinstance(data, dict) and isinstance(data.get(key), str):
+        return data[key], path + (key,), data
+    if not command and isinstance(data, str):
+        return data, path, {}
+    return str(value), None, {}
+
+
+def entry_measure(group):
+    """UTF-8 text if the whole entry is ON, with the saved field switches."""
+    total = len((deletion_text(group) or "").encode("utf-8"))
+    error = group.get("error") or ""
+    fields = {}
+    for item in group["items"]:
+        kind = item.get("type")
+        if kind == "message":
+            for text, _, _ in message_parts(group, item):
+                if text is not None:
+                    total += len(text.encode("utf-8"))
+                    if error and error in text:
+                        error = ""
+        elif kind in ("function_call", "function_call_output"):
+            field = "Command" if kind == "function_call" else "Output"
+            text, _, _ = tool_value(item)
+            fields[field] = fields.get(field, 0) + len(text.encode("utf-8"))
+    total += len(error.encode("utf-8"))
+    command_off = bool(group.get("command_off"))
+    output_off = bool(group.get("output_off"))
+    if not command_off:
+        total += fields.get("Command", 0)
+    if not output_off:
+        total += fields.get("Output", 0)
+    return dict(content_bytes=total, field_bytes=fields, command_off=command_off, output_off=output_off)
 
 
 def group_preview(group, limit=110):
@@ -634,30 +685,25 @@ def group_flags(group):
 
 
 def context_sizes(state, view):
-    groups = state["groups"]
-    cache_mode = state["settings"]["cache_mode"]
-    deltas = context_group_deltas(groups, cache_mode, state.get("off_groups", []), view)
+    off = set(state.get("off_groups", []))
     sizes = {}
-    for group, items, delta in zip(groups, view, deltas):
+    for group, items in zip(state["groups"], view):
+        row = entry_measure(group)
+        row["context_active"] = group["id"] not in off
         reasoning = [item for item in items if item.get("type") == "reasoning"]
-        reasoning_bytes = len(payload_bytes(reasoning)) if reasoning else 0
-        sizes[group["id"]] = {
-            "input_delta_bytes": delta,
-            "content_delta_bytes": delta - reasoning_bytes,
-            "reasoning_bytes": reasoning_bytes,
-        }
+        row["reasoning_bytes"] = len(payload_bytes(reasoning)) if reasoning else 0
+        sizes[group["id"]] = row
     return sizes
 
 
 def context_rows(state):
     """Terminal table and JSON output."""
     sizes = context_sizes(state, selected_view(state))
-    off = set(state.get("off_groups", []))
     rows = []
     for group in state["groups"]:
         flags = group_flags(group)
-        if group["id"] in off:
-            flags.append("CTX:OFF")
+        if not sizes[group["id"]]["context_active"]:
+            flags.insert(0, "CTX:OFF")
         rows.append({
             "id": group["id"],
             "kind": group["kind"],
@@ -668,7 +714,6 @@ def context_rows(state):
             "raw_output_bytes": len(group.get("raw_output", "").encode("utf-8")),
             "flags": flags,
             "preview": group_preview(group),
-            "context_active": group["id"] not in off,
         })
     return rows
 
@@ -1116,15 +1161,9 @@ def context_sections(group, with_targets=False, field_bytes=None):
     sections = []
     def add(title, text, folded, path=None):
         sections.append((title, text, folded, path))
-    def unpack(value):
-        try:
-            return json.loads(value) if isinstance(value, str) else value
-        except (ValueError, TypeError):
-            return value
+    if field_bytes is not None:
+        field_bytes.update(entry_measure(group)["field_bytes"])
     def collect(items, prefix=(), label=""):
-        def count_field(name, text):
-            if field_bytes is not None and prefix == ('items',):
-                field_bytes[name] = field_bytes.get(name, 0) + len(text.encode('utf-8'))
         reasoning = nontext = 0
         for index, item in enumerate(items):
             base = prefix + (index,)
@@ -1135,48 +1174,26 @@ def context_sections(group, with_targets=False, field_bytes=None):
             if typ == "reasoning":
                 reasoning += len(payload_bytes(item))
             elif typ == "message":
-                role, content = item.get("role", "message"), item.get("content", [])
+                role = item.get("role", "message")
                 title = {"user": "Human / loaded text" if group.get("kind") != "request" else "Message",
                          "assistant": "assistant:", "developer": "Status / metadata"}.get(role, role)
-                if isinstance(content, str):
-                    parts = [(content, base + ("content",))]
-                else:
-                    parts = []
-                    for part_index, part in enumerate(content):
-                        if not isinstance(part, dict) or part.get("type") not in {"input_text", "output_text", "text", "refusal"}:
-                            nontext += 1
-                            continue
-                        key = "text" if "text" in part else "refusal"
-                        value = part.get(key, "")
-                        if isinstance(value, str):
-                            parts.append((value, base + ("content", part_index, key)))
-                for text, path in parts:
-                    if group.get("kind") == "peer" and role == "user":
-                        try:
-                            records, opening, closing = edit_json(text)
-                        except (ValueError, TypeError):
-                            records, opening = None, ""
-                        if opening and isinstance(records, list) and all(isinstance(r, dict) and isinstance(r.get("text"), str) for r in records):
-                            for n, row in enumerate(records):
-                                add(label + f"Wire: {row.get('sender', '?')} → {row.get('to', '?')} · {row.get('time', '')}",
-                                    row['text'], False, path + (n, 'text'))
-                            continue
-                    if text or role in {"user", "assistant"}:
+                for text, tail, record in message_parts(group, item):
+                    path = base + tail
+                    if text is None:
+                        nontext += 1
+                    elif record is not None:
+                        add(label + f"Wire: {record.get('sender', '?')} → {record.get('to', '?')} · {record.get('time', '')}",
+                            text, False, path)
+                    elif text or role in {"user", "assistant"}:
                         add(label + title, text, role in {"developer", "system"},
                             path if role in {"user", "assistant"} else None)
-            elif typ == "function_call":
-                arguments = unpack(item.get("arguments", ""))
-                if isinstance(arguments, dict) and isinstance(arguments.get("command"), str):
-                    text, target = arguments["command"], base + ("arguments", "command")
-                    count_field('Command', text)
-                else:
-                    text, target = (json.dumps(arguments, ensure_ascii=False, indent=2)
-                                    if isinstance(arguments, dict) else str(arguments)), None
-                add(label + "Command · " + item.get("name", "tool"), text, True, target)
-            elif typ == "function_call_output":
+            elif typ in {"function_call", "function_call_output"}:
+                text, tail, result = tool_value(item)
+                target = base + tail if tail else None
+                if typ == "function_call":
+                    add(label + "Command · " + item.get("name", "tool"), text, True, target)
+                    continue
                 output = item.get("output", "")
-                result = unpack(tool_text(output))
-                output_path = base + ("output", 0, "text") if isinstance(output, list) else base + ("output",)
                 if isinstance(output, list):
                     for part_index, part in enumerate(output):
                         if part.get("type") == "input_image" and "image_url" in part:
@@ -1184,18 +1201,10 @@ def context_sections(group, with_targets=False, field_bytes=None):
                                 base + ("output", part_index, "image_url"))
                         elif part.get("type") == "input_text" and part.get("text") == IMAGE_REMOVED:
                             add(label + IMAGE_REMOVED, "", False)
-                if isinstance(result, dict):
-                    info = " · ".join(f"{key}={result[key]}" for key in
-                                       ("exit", "seconds", "timed_out", "interrupted") if key in result)
-                    text = str(result.get("output", result))
-                    target = output_path + ("output",) if isinstance(result.get("output"), str) else None
-                    if result.get("recorded_at"):
-                        text = "Recorded: " + str(result['recorded_at']) + "\n\n" + text
-                else:
-                    info, text = "", str(result)
-                    target = output_path if isinstance(result, str) else None
-                if target:
-                    count_field('Output', result['output'] if isinstance(result, dict) else result)
+                info = " · ".join(f"{key}={result[key]}" for key in
+                                   ("exit", "seconds", "timed_out", "interrupted") if key in result)
+                if result.get("recorded_at"):
+                    text = "Recorded: " + str(result['recorded_at']) + "\n\n" + text
                 add(label + "Output" + (" · " + info if info else ""), text, True, target)
             else:
                 nontext += 1
@@ -1559,7 +1568,7 @@ def make_context_window(owner, read_only=False):
                         continue
                     width = min(half, max(4, round(half * math.log2(1 + size / 128) / self.field_scale)))
                     x = middle - width if field == 'Command' else middle + 1
-                    if not self.window.groups[n].get(field.lower() + '_off'):
+                    if not row[field.lower() + '_off']:
                         painter.fillRect(x, rect.top(), width, rect.height(), color)
                     else:
                         painter.setPen(color)
@@ -1624,6 +1633,7 @@ def make_context_window(owner, read_only=False):
             self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Runs", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
             self.order = QComboBox(); self.order.addItems(["Chronological", "Newest first", "Largest first", "Older + larger", "Newer + larger"])
+            self.order.setCurrentText("Newest first")
             self.order.setToolTip("Largest first: ON rows first, then OFF, each largest to smallest. Combined orders add time and size ranks equally. OFF sizes show content if restored.")
             bar.addWidget(self.order)
             self.add_text_button = QPushButton("Add text…")
@@ -1633,7 +1643,7 @@ def make_context_window(owner, read_only=False):
             bar.addWidget(refresh); lower_layout.addLayout(bar)
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
             self.tree = QTreeWidget(); self.tree.setColumnCount(7)
-            self.tree.setHeaderLabels(["✓", "Time", "API", "Type", "Content KiB\nC ← | → O", "Reasoning KiB", "Preview"])
+            self.tree.setHeaderLabels(["✓", "Time", "API", "Type", "Text KiB\nC ← | → O", "Reasoning KiB", "Preview"])
             self.tree.setRootIsDecorated(False); self.tree.setAlternatingRowColors(True)
             self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -1649,8 +1659,8 @@ def make_context_window(owner, read_only=False):
             for i, width in enumerate((30, 120, 55, 85, 108, 82, 202)):
                 self.tree.setColumnWidth(i, width)
             self.tree.header().setStretchLastSection(True)
-            self.input_bar_help = "Command left, output right. Filled = field ON, outline = field OFF, even on grey OFF rows. Width compares saved text bytes. For OFF rows, Content KiB estimates size if restored with these switches, excluding reasoning."
-            self.tree.headerItem().setToolTip(4, self.input_bar_help)
+            self.tree.headerItem().setToolTip(4, "UTF-8 text if ON, excluding reasoning. Command left, output right. "
+                "Bar length compares saved text sizes. Filled = field ON, outline = field OFF, even on grey OFF rows.")
             self.tree.headerItem().setToolTip(5, "Reasoning JSON bytes in the outgoing history, not tokens. With current_turn, Knight omits reasoning before the last included user message. Saved items stay on disk.")
             self.reader = QTextBrowser(); self.reader.setOpenLinks(False); self.reader.setOpenExternalLinks(False)
             self.reader.setMinimumWidth(330)
@@ -1713,9 +1723,6 @@ def make_context_window(owner, read_only=False):
             self.toggle_shape(self.shape_toggle.isChecked())
             self.reload()
             self.shape_mode.currentIndexChanged.connect(self.render_shape)
-            if previous.get('id') in self.nodes and not self.nodes[previous['id']].isHidden():
-                self.tree.setCurrentItem(self.nodes[previous['id']])
-                self.tree.verticalScrollBar().setValue(previous.get('scroll', 0))
 
         def add_text(self):
             if self.read_only or self._deleting or getattr(self.owner, 'busy', False):
@@ -1905,17 +1912,7 @@ def make_context_window(owner, read_only=False):
             self.shape_snapshot = snapshot
             view = selected_view(snapshot)
             self.rows = context_sizes(snapshot, view)
-            off = set(snapshot.get('off_groups', []))
-            all_on = selected_view(snapshot, []) if off else view
-            self.shape_sizes = history_sizes(snapshot, view, all_on)
-            for group, items in zip(groups, all_on):
-                row = self.rows[group['id']]
-                row['context_active'] = group['id'] not in off
-                if row['context_active']:
-                    row['content_bytes'] = row['content_delta_bytes']
-                else:
-                    content = [item for item in items if item.get('type') != 'reasoning']
-                    row['content_bytes'] = len(payload_bytes(content)) if content else 0
+            self.shape_sizes = history_sizes(snapshot, view)
             self.last_switch = {}
             for edit in snapshot.get('switch_edits', []):
                 for direction in ('on', 'off'):
@@ -1930,9 +1927,8 @@ def make_context_window(owner, read_only=False):
             self.parts, self.targets = {}, {}
             largest_field = 1
             for n, group in self.groups.items():
-                self.rows[n]['record_bytes'] = len(self.fingerprints[n])
-                sizes = self.rows[n]['field_bytes'] = {}
-                sections = context_sections(group, with_targets=True, field_bytes=sizes)
+                sizes = self.rows[n]['field_bytes']
+                sections = context_sections(group, with_targets=True)
                 self.parts[n] = [row[:3] for row in sections]
                 self.targets[n] = [row[3] for row in sections]
                 largest_field = max(largest_field, max(sizes.values(), default=0))
@@ -1976,7 +1972,7 @@ def make_context_window(owner, read_only=False):
                 kind = names.get(g['kind'], g['kind'])
                 preview = context_reading_preview(g, self.parts[n])
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
-                    if g.get(field):
+                    if r[field]:
                         preview = badge + ' ' + preview
                 label = g.get('label')
                 if label:
@@ -1988,9 +1984,6 @@ def make_context_window(owner, read_only=False):
                 item.setData(0, Qt.ItemDataRole.UserRole, n)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
-                item.setToolTip(4, f"Content if ON: {r['content_bytes']:,} bytes\nSaved entry: {r['record_bytes']:,} bytes\n{self.input_bar_help}")
-                item.setToolTip(5, self.tree.headerItem().toolTip(5))
-                item.setToolTip(6, f"Group {n}\n{preview}")
                 if not r['context_active']:
                     item.setText(3, kind + ' OFF')
                     for column in range(7):
@@ -2055,14 +2048,14 @@ def make_context_window(owner, read_only=False):
             chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre{white-space:pre-wrap;font-family:monospace;} .body{white-space:pre-wrap;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
             call = context_call_number(g)
             heading = f"Group {n}" + (f" · API {call}" if call else "")
-            label = "Content" if r['context_active'] else "Content if ON"
-            heading += f" · {label}: {r['content_bytes']/1024:,.1f} KiB · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
+            label = "Text" if r['context_active'] else "Text if ON"
+            heading += f" · {label}: {r['content_bytes']:,} B ({r['content_bytes']/1024:,.1f} KiB) · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
             if not r['context_active']:
                 heading += " · WHOLE ENTRY OFF"
             if n in self.last_switch:
                 heading += " · Last recorded switch for this ID: " + self.last_switch[n]
             for field, size in r['field_bytes'].items():
-                switch = 'OFF' if g.get(field.lower() + '_off') else 'ON'
+                switch = 'OFF' if r[field.lower() + '_off'] else 'ON'
                 heading += f" · {field} switch {switch} ({size:,} B saved)"
             if g.get('label'):
                 heading += " · " + g['label']
@@ -2074,7 +2067,7 @@ def make_context_window(owner, read_only=False):
                 action = 'Remove image' if image else 'Edit'
                 edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
                 field = title.partition(' · ')[0]
-                if field in r['field_bytes'] and (not r['context_active'] or g.get(field.lower() + '_off')):
+                if field in r['field_bytes'] and (not r['context_active'] or r[field.lower() + '_off']):
                     title = 'Text OFF in input · ' + title
                 if not text and (not editable or image):
                     chunks.append(f"<p><i>{esc(title)}</i>{edit_link}</p>"); continue
@@ -2218,8 +2211,8 @@ def make_context_window(owner, read_only=False):
             self.shape_view.highlight_group(getattr(self, 'current_id', None))
             self.tree.viewport().update()
             hidden = sum(self.nodes[n].isHidden() for n in self.checked)
-            size = sum(self.rows[n]['record_bytes'] for n in self.checked)
-            message = f"{len(self.checked)} checked · {size/1024:,.1f} KiB saved entries (not API input)"
+            size = sum(self.rows[n]['content_bytes'] for n in self.checked)
+            message = f"{len(self.checked)} checked · Text if ON: {size:,} B ({size/1024:,.1f} KiB)"
             if hidden: message += f" · {hidden} outside this filter"
             pending = self.owner.session.state.get('context_changes', {})
             if pending.get('on') or pending.get('off'):
@@ -2287,10 +2280,7 @@ def make_context_window(owner, read_only=False):
                 self.delete_button.setEnabled(bool(self.checked) and not self.read_only)
 
         def done(self, result):
-            item = self.tree.currentItem()
-            self.owner._context_place = {'id': item.data(0, Qt.ItemDataRole.UserRole) if item else None,
-                                         'scroll': self.tree.verticalScrollBar().value(),
-                                         'shape_open': self.shape_toggle.isChecked(),
+            self.owner._context_place = {'shape_open': self.shape_toggle.isChecked(),
                                          'shape_mode': self.shape_mode.currentText(),
                                          'shape_height': self.vertical_splitter.sizes()[0] if self.shape_toggle.isChecked() else self.shape_height,
                                          'expanded': {n: set(parts) for n, parts in self.expanded.items()
@@ -3035,16 +3025,22 @@ class App:
         if json_output:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return
-        print("   ID kind           time         call   contentΔ  reasoning     record        raw flags            preview")
+        def field_size(row, name):
+            if name not in row["field_bytes"]:
+                return "-"
+            suffix = " off" if row[name.lower() + "_off"] else ""
+            return f"{row['field_bytes'][name]:,}{suffix}"
+
+        print("   ID kind           time         call     text B       cmd B       out B  reasoning     record        raw flags            preview")
         for row in rows:
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
             call = "-" if row["call"] is None else str(row["call"])
             flags = ",".join(row["flags"]) or "-"
             print(f"{row['id']:5d} {row['kind'][:14]:14s} {timestamp:16s} "
-                  f"{call:>5s} {row['content_delta_bytes']:10,d} {row['reasoning_bytes']:10,d} {row['record_bytes']:10,d} "
-                  f"{row['raw_output_bytes']:10,d} {flags[:16]:16s} {row['preview']}")
-        print("contentΔ=request byte change excluding opaque reasoning; reasoning=included opaque JSON bytes; neither is tokens; rows are not additive; record=compact saved group; "
-              "raw=cold full tool output outside active items.")
+                  f"{call:>5s} {row['content_bytes']:10,d} {field_size(row, 'Command'):>11} {field_size(row, 'Output'):>11} "
+                  f"{row['reasoning_bytes']:10,d} {row['record_bytes']:10,d} {row['raw_output_bytes']:10,d} {flags:16s} {row['preview']}")
+        print("text B=UTF-8 text if whole entry ON; cmd/out=saved field bytes (off excluded from text B). "
+              "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. All bytes, not tokens.")
 
     def _switch_targets(self, ids, expected, expected_switches):
         s = self.session
@@ -3077,8 +3073,7 @@ class App:
                 continue
             keep = choice
             if choice == 'Smaller':
-                sizes = {}
-                context_sections(group, field_bytes=sizes)
+                sizes = entry_measure(group)["field_bytes"]
                 if not min(sizes.values()) or sizes['Command'] == sizes['Output']:
                     continue
                 keep = min(sizes, key=sizes.get)

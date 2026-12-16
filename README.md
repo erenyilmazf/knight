@@ -348,10 +348,15 @@ alone does not hide a separate image or remove the assistant’s words.
   up to 19:30 local time. `?` means a full interval wasn't recorded.
 - The left bar is command text, the right bar output text. Filled means ON,
   outlined means OFF, even on a grey OFF row. Width compares saved text bytes.
-- On an OFF row, **Content KiB** estimates the content if restored with its
-  current switches, excluding reasoning. It is not a token count or an exact
-  change to total input. **Largest first** sorts ON and OFF rows separately,
-  ON first. The terminal table still shows the current input deltas.
+- F6 opens **Newest first**. Choose **Chronological** to reverse the list.
+  Neither order changes the shape or the saved history.
+- **Text KiB** counts UTF-8 message text plus enabled command and output text.
+  It counts Wire message bodies, removal marker text and recorded errors not
+  already in a message. It excludes reasoning, image data, JSON packaging,
+  archived output and display labels. This is not a token count.
+- An OFF row shows the same text size it would have if turned on. The footer
+  sums the unrounded bytes for all checked rows, even those outside the filter.
+  **Largest first** sorts ON and OFF rows separately, ON first.
 - **Remove image** beside a stored tool image replaces just that image with
   `[Image removed]`. The command, result text and original file stay. Knight
   checks the entry into local Git before removal; a push is not required.
@@ -364,7 +369,10 @@ alone does not hide a separate image or remove the assistant’s words.
 - Rows are always compact. Select shape text and press Ctrl+C to copy it,
   or use **Save text…** for the whole displayed shape.
 - In a terminal without PyQt6 or a graphical display, F6 shows a text table.
-  In F8, `app.show_context(json_output=True)` prints the rows as JSON.
+  In F8, `app.show_context()` shows the same text sizes in bytes, with
+  saved command/output sizes and their switches. `app.show_context(True)`
+  prints JSON. Use `content_bytes`, `field_bytes`, `command_off`,
+  `output_off` and `context_active` instead of the old input delta fields.
 
 ## Other controls
 
