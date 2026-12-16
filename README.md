@@ -364,7 +364,6 @@ alone does not hide a separate image or remove the assistant’s words.
   row. `[name: 1/2 ON]` means one of two saved entries with that name is on,
   even if a filter hides its partner. Names never link switches; the count is
   for whole entries, not command or output fields.
-  Old unnamed stars appear under the name `bookmarked`.
 - Rows are always compact. Select shape text and press Ctrl+C to copy it,
   or use **Save text…** for the whole displayed shape.
 - In a terminal without PyQt6 or a graphical display, F6 shows a text table.
