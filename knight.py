@@ -1139,8 +1139,7 @@ def replace_path_text(value, path, text):
 def switchable_paths(group, field):
     for title, _, _, path in context_sections(group, with_targets=True):
         if path and path[0] == 'items' and title.partition(' · ')[0] == field:
-            if editable_text(group, path) != '[human omission]':
-                yield path
+            yield path
 
 
 def manual_edit_notice(group):
@@ -1682,7 +1681,7 @@ def make_context_window(owner, read_only=False):
                 ("Keep smaller", "Smaller", False, "Keep the shorter saved text by UTF-8 bytes. Skip ties and empty text. Leave whole switches alone."),
             ):
                 button = QPushButton(label)
-                button.setToolTip(tip + " Checked rows with both texts only. Skip [human omission]. No change to speech or stored images.")
+                button.setToolTip(tip + " Checked rows with both texts only. No change to speech or stored images.")
                 button.clicked.connect(partial(self.set_checked_tools, choice, enable))
                 bottom.addWidget(button)
                 self.tool_buttons.append(button)

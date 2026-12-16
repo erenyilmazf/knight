@@ -325,8 +325,7 @@ Check rows, choose **Whole entry**, **Command** or **Output**, then use
 preserves the two text switches underneath it.
 
 The shortcuts act on checked command/output pairs, including checked rows
-outside the filter. They ignore the dropdown. Missing pairs and pairs with
-`[human omission]` instead of switchable text are skipped.
+outside the filter. They ignore the dropdown.
 
 - **ON: Command** or **ON: Output** restores the entry, keeps that text on
   and turns the other text off.
