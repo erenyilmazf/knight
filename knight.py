@@ -245,7 +245,7 @@ class API:
         if not self.key:
             raise APIError("No API key supplied")
         headers = {"Authorization": "Bearer " + self.key,
-                   "Content-Type": "application/json", "User-Agent": "local-terra/" + VERSION}
+                   "Content-Type": "application/json", "User-Agent": "local-knight/" + VERSION}
         for env, name in (("OPENAI_ORG_ID", "OpenAI-Organization"),
                           ("OPENAI_PROJECT_ID", "OpenAI-Project")):
             if os.environ.get(env):
@@ -869,7 +869,7 @@ class Session:
                 "format": 1, "id": uuid4().hex[:8], "created_at": now(),
                 "cwd": str(Path.home()), "settings": dict(DEFAULTS),
                 "groups": [], "calls": 0, "pending": None,
-                "cache_key": "terra-" + uuid4().hex,
+                "cache_key": "knight-" + uuid4().hex,
             }
         validate_settings(self.config)
         groups = self.state["groups"]
