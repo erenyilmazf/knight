@@ -269,10 +269,12 @@ Use `.venv/bin/python -B knight.py --list` to list your sessions.
 
 Before the first response, choose a model, reasoning effort and request limits
 supported by your API account. In F8, `app` and `session` are live Python
-objects. `session.config` shows your settings; for example, to change the model:
+objects. `session.config` shows your settings. For example, set the model and
+show the selection shape to the model with a Python boolean:
 
 ```python
 app.settings("model", "YOUR_MODEL_ID")
+app.settings("input_shape", True)
 ```
 
 Press F8 again to return to message entry. Shell commands run with the Unix
