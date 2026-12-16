@@ -3509,6 +3509,8 @@ class App:
                             if working.is_set():
                                 os.kill(os.getpid(), signal.SIGINT)
                             else:
+                                if python_mode:
+                                    actions.put(python.resetbuffer)
                                 print("Input cancelled.", flush=True)
                         except (ValueError, OSError, APIError) as error:
                             print("Error:", error, flush=True)
@@ -3584,5 +3586,5 @@ if __name__ == "__main__":
     try:
         main()
     except (ValueError, RuntimeError, OSError) as error:
-        print(f"terra: {error}", file=sys.stderr)
+        print(f"knight: {error}", file=sys.stderr)
         sys.exit(1)
