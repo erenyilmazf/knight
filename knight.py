@@ -56,7 +56,7 @@ DEFAULTS = {
 # The current HUD goes in instructions, not in the saved history.
 HUD_TEMPLATE = """================ STATUS ================
 An action is a Bash command.
-agent_id:{agent_id}
+agent_id:{agent_id} | wrapper:knight.py
 mode:{mode}
 response:{response}
 A_OBSERVE := {{a | a is a read-only Bash command}}
