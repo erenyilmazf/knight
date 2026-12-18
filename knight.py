@@ -248,7 +248,7 @@ class API:
                     payload_bytes(payload),
                     headers, method="POST")
         try:
-            # print(request.data.decode("utf-8"), file=open(Path.home() / "knight-request.txt", "a", encoding="utf-8"), flush=True)
+            # print(request.data.decode("utf-8"), file=open(Path.home() / "ter-request.txt", "a", encoding="utf-8"), flush=True)
             return self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
@@ -914,8 +914,7 @@ class Session:
                 wire.handle(handle)
             if "all" in handles:
                 raise ValueError("all cannot be an automatic receiver address")
-            root = Path(os.environ.get("KNIGHT_HOME", str(Path.home() / ".local/share/knight"))).expanduser()
-            path = Path(os.environ.get("LAB_WIRE_FILE", str(root / "messages.jsonl"))).expanduser().absolute()
+            path = wire.default_path()
             # Read every message within the byte limit before filtering by address.
             result = wire.read(path, None, wire.TAIL, None)
         except (OSError, ValueError, RuntimeError, argparse.ArgumentTypeError) as error:
