@@ -2249,7 +2249,7 @@ def open_context_window(owner):
         window.exec()
     finally:
         if window.changed:
-            owner.record_git("context window closed", push=True)
+            owner.record_git("context window closed", push=True, already_saved=True)
         window.deleteLater()
 
 
@@ -2984,7 +2984,7 @@ class App:
         print("text B=UTF-8 text if whole entry ON; cmd/out=saved field bytes (off excluded from text B). "
               "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. All bytes, not tokens.")
 
-    def _switch_targets(self, ids, expected, expected_switches):
+    def _edit_targets(self, ids, expected=None, expected_switches=None):
         s = self.session
         if self.busy or s.state.get('pending'):
             raise ValueError("Wait for the current call to finish")
@@ -2992,21 +2992,52 @@ class App:
         groups = {g['id']: g for g in s.state['groups']}
         if not selected or not selected <= groups.keys():
             raise ValueError("Choose existing entries")
-        switches = payload_bytes(s.state.get('off_groups', []))
-        if expected_switches is not None and expected_switches != switches:
+        if expected_switches is not None and expected_switches != payload_bytes(s.state['off_groups']):
             raise ValueError("Context switches changed; refresh")
         if expected is not None and any(expected.get(n) != payload_bytes(groups[n]) for n in selected):
             raise ValueError("Context changed; refresh")
         return selected, groups
+
+    def _off_by_field(self):
+        state = self.session.state
+        return {
+            'entry': set(state['off_groups']),
+            'command': {g['id'] for g in state['groups'] if g.get('command_off')},
+            'output': {g['id'] for g in state['groups'] if g.get('output_off')},
+        }
+
+    @with_state_lock
+    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
+        if type(active) is not bool:
+            raise ValueError("Use True or False")
+        selected, groups = self._edit_targets(ids, expected, expected_switches)
+        off = self._off_by_field()
+        if field == 'Whole entry':
+            hidden = off['entry']
+            label = 'context'
+        elif field in ('Command', 'Output'):
+            hidden = off[field.lower()]
+            label = field
+            if active:
+                selected &= hidden
+            else:
+                selected = {n for n in selected if n in hidden or any(switchable_paths(groups[n], field))}
+        else:
+            raise ValueError("Choose Whole entry, Command or Output")
+        if active:
+            hidden.difference_update(selected)
+        else:
+            hidden.update(selected)
+        action = label + (' on' if active else ' off')
+        return bool(self._save_switches(groups, off, action, push, targets=selected))
 
     @with_state_lock
     def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_switches=None, push=False):
         """Set both text switches. With enable=True, also turn on the whole entry."""
         if choice not in ("Command", "Output", "Swap", "Smaller") or type(enable) is not bool:
             raise ValueError("Choose Command, Output, Swap or Smaller and a boolean enable")
-        selected, groups = self._switch_targets(ids, expected, expected_switches)
-        off = set(self.session.state.get('off_groups', []))
-        changed = []
+        selected, groups = self._edit_targets(ids, expected, expected_switches)
+        off = self._off_by_field()
         for n in sorted(selected):
             group = groups[n]
             if group['kind'] != 'request':
@@ -3020,104 +3051,82 @@ class App:
                     continue
                 keep = min(sizes, key=sizes.get)
             if choice == 'Swap':
-                hide_command, hide_output = group.get('output_off'), group.get('command_off')
+                hide_command, hide_output = n in off['output'], n in off['command']
             else:
                 hide_command, hide_output = keep == 'Output', keep == 'Command'
-            updated = group.copy()
-            for key, hidden in (('command_off', hide_command), ('output_off', hide_output)):
-                if hidden:
-                    updated[key] = True
+            for field, hide in (('command', hide_command), ('output', hide_output)):
+                if hide:
+                    off[field].add(n)
                 else:
-                    updated.pop(key, None)
-            if updated != group or (enable and n in off):
-                groups[n] = updated
-                changed.append(n)
+                    off[field].discard(n)
+            if enable:
+                off['entry'].discard(n)
+        action = 'tool fields ' + choice + (' + ON' if enable else '')
+        return self._save_switches(groups, off, action, push)
+
+    def _save_switches(self, groups, off, action, push, *, targets=None):
+        previous = self.session.state
+        before = self._off_by_field()
+        old_off, new_off = before['entry'], off['entry']
+        whole = old_off ^ new_off
+        fields = (before['command'] ^ off['command']) | (before['output'] ^ off['output'])
+        changed = whole | fields
         if not changed:
             return 0
-        event = 'tool fields ' + choice + (' + ON ' if enable else ' ') + compact_group_ids(changed)
-        if enable and off.intersection(changed):
+        ids = changed if targets is None else targets
+        event = action + ' ' + compact_group_ids(sorted(ids))
+        state = previous.copy()
+        if fields:
+            for n in fields:
+                group = groups[n].copy()
+                for field in ('command', 'output'):
+                    key = field + '_off'
+                    if n in off[field]:
+                        group[key] = True
+                    else:
+                        group.pop(key, None)
+                groups[n] = group
+            state['groups'] = list(groups.values())
+        if whole:
             self.record_git('before ' + event, required=True, already_saved=True)
-            off.difference_update(changed)
-        self._save_switches(sorted(off), event, push, groups=list(groups.values()))
-        return len(changed)
-
-    @with_state_lock
-    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
-        if type(active) is not bool:
-            raise ValueError("Use True or False")
-        selected, groups = self._switch_targets(ids, expected, expected_switches)
-        s = self.session
-        if field != "Whole entry":
-            if field not in ("Command", "Output"):
-                raise ValueError("Choose Whole entry, Command or Output")
-            flag = field.lower() + '_off'
-            targets = [n for n in selected if groups[n].get(flag) or (not active and any(switchable_paths(groups[n], field)))]
-            event = f"{field} {'on' if active else 'off'} " + compact_group_ids(sorted(targets))
-            return bool(targets) and self._set_entry_note(targets, flag, not active, event, push)
-        off = set(s.state.get('off_groups', []))
-        updated = sorted(off - selected if active else off | selected)
-        if updated == sorted(off):
-            return False
-        label = ('on ' if active else 'off ') + compact_group_ids(sorted(selected))
-        self.record_git('before context ' + label, required=True)
-        self._save_switches(updated, 'context ' + label, push)
-        return True
-
-    def name_entries(self, ids, name):
-        return self._set_entry_note(ids, 'label', name.strip(), 'name entries')
-
-    @with_state_lock
-    def _set_entry_note(self, ids, field, value, event, push=False):
-        s = self.session
-        if self.busy or s.state.get('pending'):
-            raise ValueError("Wait for the current call to finish")
-        selected = set(ids)
-        groups = [dict(g) for g in s.state['groups']]
-        if not selected or not selected <= {g['id'] for g in groups}:
-            raise ValueError("Choose existing entries")
-        changed = False
-        for group in groups:
-            if group['id'] in selected and group.get(field) != (value or None):
-                changed = True
-                if value:
-                    group[field] = value
-                else:
-                    group.pop(field, None)
-        if changed:
-            previous = s.state
-            s.state = dict(previous, groups=groups)
-            try:
-                s.save()
-            except BaseException:
-                s.state = previous
-                raise
-            if not self.record_git(event, push=push):
-                raise ValueError("Change saved locally; Git sync is still due")
-        return changed
-
-    @with_state_lock
-    def _save_switches(self, off_groups, event, push=False, *, groups=None):
-        s = self.session
-        previous = s.state
-        s.state = dict(previous, off_groups=off_groups)
-        if groups is not None:
-            s.state['groups'] = groups
-        update_context_changes(s.state, previous)
-        old_off = context_off_ids(previous)
-        new_off = context_off_ids(s.state)
-        switches = len(old_off ^ new_off)
-        if switches:
+            state['off_groups'] = sorted(new_off)
+            update_context_changes(state, previous)
             activity = dict(previous.get('context_activity', {}))
             baseline = previous.get('previous_context', {}).get('activity', {})
             stamp = now()
             if activity.get('actions', 0) == baseline.get('actions', 0):
                 activity['first'] = stamp
             activity.update(actions=activity.get('actions', 0) + 1,
-                            switches=activity.get('switches', 0) + switches, latest=stamp)
-            s.state['context_activity'] = activity
+                            switches=activity.get('switches', 0) + len(whole), latest=stamp)
+            state['context_activity'] = activity
             edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
-            s.state['switch_edits'] = previous.get('switch_edits', []) + [edit]
-            note_interaction(s.state)
+            state['switch_edits'] = previous.get('switch_edits', []) + [edit]
+            note_interaction(state)
+        self._save_context_change(state, event, push)
+        return len(changed)
+
+    @with_state_lock
+    def name_entries(self, ids, name):
+        selected, groups = self._edit_targets(ids)
+        name = name.strip()
+        changed = [n for n in selected if groups[n].get('label') != (name or None)]
+        if not changed:
+            return False
+        for n in changed:
+            group = groups[n].copy()
+            if name:
+                group['label'] = name
+            else:
+                group.pop('label', None)
+            groups[n] = group
+        state = dict(self.session.state, groups=list(groups.values()))
+        self._save_context_change(state, 'name entries')
+        return True
+
+    def _save_context_change(self, state, event, push=False):
+        s = self.session
+        previous = s.state
+        s.state = state
         try:
             s.save()
         except BaseException:
@@ -3125,7 +3134,6 @@ class App:
             raise
         if not self.record_git(event, push=push, already_saved=True):
             raise ValueError("Memory change saved; Git recording/sync is still due")
-
 
     @with_state_lock
     def edit_context(self, group_id, path, text, expected=None, push=False):
