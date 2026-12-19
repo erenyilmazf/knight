@@ -325,24 +325,31 @@ unchecks them. Other checks stay put. A faint tint marks checked rows.
 **Clear all checks** also clears checks outside the current filter.
 Checking a row does not change what the model sees.
 
-Use the buttons or press these keys with the list, shape or reader focused:
+With the list, shape or reader focused, draft an edit with keys or buttons.
+The digits are **Entry, Command, Output**, in that order. `1` means ON, `0`
+means OFF and `-` keeps each row's current setting.
 
-| Key | Action on checked rows (including rows outside the filter) |
-| --- | --- |
-| A | Entry ON/OFF |
-| S | Command ON/OFF |
-| D | Output ON/OFF |
-| F | Keep the smaller command/output text by UTF-8 bytes. Skip ties and empty text. |
-| G | Swap the command and output switches. |
+| Draft | Entry | Command | Output |
+| --- | --- | --- | --- |
+| ON | A | S | D |
+| OFF | Z | X | C |
 
-A, S and D toggle one switch per checked row. If one entry is ON and another
-is OFF, A turns the first OFF and the second ON. Press A again to reverse it.
-S and D skip missing fields. F and G need both fields. All four work even
-on OFF entries without turning them on. Switching off output text leaves
-the exit code, any separate image and the assistant’s words alone.
+- **R** applies the draft once to all currently checked rows, including those
+  outside the filter. The draft resets to `---`; the checks stay.
+- **Backspace** clears only the draft. Closing F6 discards any unapplied draft.
+- Example: **A X D** shows `101`. Press **R** to restore entries, hide commands
+  and show outputs. **X R** hides commands without changing anything else.
+- With an empty draft, **F** immediately keeps the smaller command/output text
+  by UTF-8 bytes (skipping ties and empty text), and **G** immediately swaps
+  the two switches. Both require a pair and preserve the whole-entry switch.
+
+Command and output switches work under OFF entries and skip missing fields.
+Hiding output text leaves the exit code, separate images and assistant text alone.
 
 In F8, `app.set_context_active(ids, True)` turns all listed entries on;
 `app.set_context_active(ids, False, field="Command")` hides their commands.
+For one combined edit, use `app.set_context_active(ids, {"entry": True,
+"command": False, "output": True})`. Omit keys to keep those settings unchanged.
 
 - Ctrl+F, type a saved group ID, then press Enter to clear the filters and
   scroll to that row. Typing without Enter still searches text. Jumping does

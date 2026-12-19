@@ -1365,7 +1365,7 @@ def make_context_window(owner, read_only=False):
     import html
     from PyQt6.QtCore import Qt, QTimer, QEventLoop, QSaveFile, QIODevice
     from PyQt6.QtGui import QKeySequence, QShortcut, QColor, QBrush, QPalette, QTextCursor
-    from PyQt6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout,
+    from PyQt6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
         QLabel, QLineEdit, QComboBox, QSplitter, QTreeWidget, QTreeWidgetItem,
         QTextBrowser, QPushButton, QAbstractItemView, QMessageBox, QPlainTextEdit, QDialogButtonBox, QInputDialog,
         QStyledItemDelegate, QStyleOptionViewItem, QStyle, QFileDialog, QWidget, QTextEdit)
@@ -1643,18 +1643,27 @@ def make_context_window(owner, read_only=False):
                     shortcut.activated.connect(button.click)
                 return button
 
-            switches = QHBoxLayout()
-            self.switch_buttons = []
-            for key, label, field in (
-                ("A", "Entry ON/OFF", "Whole entry"),
-                ("S", "Command ON/OFF", "Command"),
-                ("D", "Output ON/OFF", "Output"),
-                ("F", "Keep smaller", "Smaller"),
-                ("G", "Swap C/O", "Swap"),
-            ):
-                button = key_button(key, label, partial(self.switch_checked, field))
-                switches.addWidget(button)
-                self.switch_buttons.append(button)
+            switches = QGridLayout()
+            self.draft = {}
+            self.digit_buttons = []
+            for col, (field, on, off) in enumerate((('entry', 'A', 'Z'), ('command', 'S', 'X'), ('output', 'D', 'C'))):
+                for row, key in enumerate((on, off)):
+                    label = field.title() + (' ON' if row == 0 else ' OFF')
+                    button = key_button(key, label, partial(self.set_digit, field, row == 0))
+                    self.digit_buttons.append(button)
+                    switches.addWidget(button, row, col)
+            self.draft_label = QLabel()
+            self.draft_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.draft_label.setStyleSheet('font-family: monospace; font-weight: bold;')
+            switches.addWidget(self.draft_label, 0, 3, 2, 1)
+            self.apply_button = key_button('R', 'Apply to checked', partial(self.switch_checked, None))
+            self.reset_button = key_button('Backspace', 'Clear draft', self.clear_draft)
+            self.smaller_button = key_button('F', 'Keep smaller', partial(self.switch_checked, 'Smaller'))
+            self.swap_button = key_button('G', 'Swap C/O', partial(self.switch_checked, 'Swap'))
+            switches.addWidget(self.apply_button, 0, 4)
+            switches.addWidget(self.reset_button, 1, 4)
+            switches.addWidget(self.smaller_button, 0, 5)
+            switches.addWidget(self.swap_button, 1, 5)
             layout.addLayout(switches)
 
             bottom = QHBoxLayout()
@@ -1807,27 +1816,41 @@ def make_context_window(owner, read_only=False):
             self.tree.scrollToItem(node, QAbstractItemView.ScrollHint.PositionAtCenter)
             self.show_entry(node)
 
+        def set_digit(self, field, active):
+            self.draft[field] = active
+            self.update_controls()
+
+        def clear_draft(self):
+            self.draft.clear()
+            self.update_controls()
+
         def update_controls(self):
             allowed = not self.read_only and not self._deleting and not getattr(self.owner, 'busy', False)
-            self.add_text_button.setEnabled(allowed)
-            for button in (self.name_button, self.delete_button, *self.switch_buttons):
-                button.setEnabled(allowed and bool(self.checked))
+            ready = allowed and bool(self.checked)
+            for button in (self.add_text_button, *self.digit_buttons):
+                button.setEnabled(allowed)
+            self.name_button.setEnabled(ready)
+            self.delete_button.setEnabled(ready)
+            self.smaller_button.setEnabled(ready and not self.draft)
+            self.swap_button.setEnabled(ready and not self.draft)
+            self.reset_button.setEnabled(allowed and bool(self.draft))
+            self.apply_button.setEnabled(ready and bool(self.draft))
+            self.apply_button.setText(f'R: Apply to {len(self.checked)} checked')
+            digits = ''.join(str(int(self.draft[k])) if k in self.draft else '-' for k in ('entry', 'command', 'output'))
+            self.draft_label.setText(f'Draft: {digits}\n- = unchanged')
 
-        def switch_checked(self, field):
+        def switch_checked(self, choice):
             ids = set(self.checked)
             expected = {n: self.fingerprints[n] for n in ids}
-            if field in ('Smaller', 'Swap'):
-                edit = partial(self.owner.set_tool_fields, ids, field)
+            if choice is None:
+                edit = partial(self.owner.set_context_active, ids, self.draft.copy())
             else:
-                if field == 'Whole entry':
-                    turn_on = {n for n in ids if not self.rows[n]['context_active']}
-                else:
-                    turn_on = {n for n in ids if self.rows[n][field.lower() + '_off']}
-                edit = partial(self.owner.set_context_active, ids, turn_on, field=field)
+                edit = partial(self.owner.set_tool_fields, ids, choice)
             count = self.change_context(ids, partial(edit, expected=expected, expected_switches=self.shape_snapshot['off']))
-            if self.last_error is None:
+            if count is not False:
+                self.draft.clear()
                 self.update_footer()
-                self.footer.setText(f"{int(count)} changed · " + self.footer.text())
+                self.footer.setText(f"{count} changed · " + self.footer.text())
 
         def name_checked(self):
             names = {self.groups[n].get('label', '') for n in self.checked}
@@ -3018,25 +3041,36 @@ class App:
     def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
         selected, groups = self._edit_targets(ids, expected, expected_switches)
         off = off_by_field(self.session.state)
-        if field == 'Whole entry':
-            label, hidden = 'context', off['entry']
-        elif field in ('Command', 'Output'):
-            label, hidden = field, off[field.lower()]
-            selected = {n for n in selected if n in hidden or
-                        (active is not True and any(switchable_paths(groups[n], field)))}
+        if isinstance(active, dict):
+            if field != 'Whole entry' or not active.keys() <= {'entry', 'command', 'output'}:
+                raise ValueError("Use entry, command or output keys instead of field")
+            changes = active
+            label = 'context set' if 'entry' in changes else 'tool fields set'
         else:
-            raise ValueError("Choose Whole entry, Command or Output")
-        if type(active) is bool:
-            on = selected if active else set()
-            label += ' on' if active else ' off'
-        elif isinstance(active, set):
-            on = selected & active
-            label += ' set'
-        else:
-            raise ValueError("Use True, False or a set of IDs")
-        hidden.update(selected - on)
-        hidden.difference_update(on)
-        count = self._save_switches(off, label, push, targets=selected)
+            if field not in ('Whole entry', 'Command', 'Output'):
+                raise ValueError("Choose Whole entry, Command or Output")
+            key = 'entry' if field == 'Whole entry' else field.lower()
+            changes = {key: active}
+            label = 'context' if key == 'entry' else field
+            label += (' on' if active else ' off') if type(active) is bool else ' set'
+        targets = None
+        for key, value in changes.items():
+            hidden = off[key]
+            eligible = selected
+            if key != 'entry':
+                eligible = {n for n in selected if n in hidden or
+                            (value is not True and any(switchable_paths(groups[n], key.title())))}
+            if type(value) is bool:
+                on = eligible if value else set()
+            elif isinstance(value, set):
+                on = eligible & value
+            else:
+                raise ValueError("Use True, False or a set of IDs")
+            hidden.update(eligible - on)
+            hidden.difference_update(on)
+            if not isinstance(active, dict):
+                targets = eligible
+        count = self._save_switches(off, label, push, targets=targets)
         return bool(count) if type(active) is bool else count
 
     @with_state_lock
