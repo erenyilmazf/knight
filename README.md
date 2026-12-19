@@ -339,9 +339,8 @@ S and D skip missing fields. F and G need both fields. All four work even
 on OFF entries without turning them on. Switching off output text leaves
 the exit code, any separate image and the assistant’s words alone.
 
-In F8, `app.toggle_context(ids, field="Command")` toggles each command.
-To turn every selected entry on regardless of its previous state, use
-`app.set_context_active(ids, True)`.
+In F8, `app.set_context_active(ids, True)` turns all listed entries on;
+`app.set_context_active(ids, False, field="Command")` hides their commands.
 
 - Ctrl+F, type a saved group ID, then press Enter to clear the filters and
   scroll to that row. Typing without Enter still searches text. Jumping does

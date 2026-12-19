@@ -1634,14 +1634,14 @@ def make_context_window(owner, read_only=False):
 
             switches = QHBoxLayout()
             self.switch_buttons = []
-            for key, label, operation in (
-                ("A", "Entry ON/OFF", owner.toggle_context),
-                ("S", "Command ON/OFF", partial(owner.toggle_context, field="Command")),
-                ("D", "Output ON/OFF", partial(owner.toggle_context, field="Output")),
-                ("F", "Keep smaller", partial(owner.set_tool_fields, choice="Smaller")),
-                ("G", "Swap C/O", partial(owner.set_tool_fields, choice="Swap")),
+            for key, label, field in (
+                ("A", "Entry ON/OFF", "Whole entry"),
+                ("S", "Command ON/OFF", "Command"),
+                ("D", "Output ON/OFF", "Output"),
+                ("F", "Keep smaller", "Smaller"),
+                ("G", "Swap C/O", "Swap"),
             ):
-                button = key_button(key, label, partial(self.switch_checked, operation))
+                button = key_button(key, label, partial(self.switch_checked, field))
                 switches.addWidget(button)
                 self.switch_buttons.append(button)
             layout.addLayout(switches)
@@ -1801,14 +1801,21 @@ def make_context_window(owner, read_only=False):
             for button in (self.name_button, self.delete_button, *self.switch_buttons):
                 button.setEnabled(allowed and bool(self.checked))
 
-        def switch_checked(self, operation):
-            ids = sorted(self.checked, key=self.positions.get)
+        def switch_checked(self, field):
+            ids = set(self.checked)
             expected = {n: self.fingerprints[n] for n in ids}
-            count = self.change_context(ids, lambda: operation(
-                ids, expected=expected, expected_switches=self.inclusion_fingerprint))
-            if type(count) is int and self.last_error is None:
+            if field in ('Smaller', 'Swap'):
+                edit = partial(self.owner.set_tool_fields, ids, field)
+            else:
+                if field == 'Whole entry':
+                    turn_on = {n for n in ids if not self.rows[n]['context_active']}
+                else:
+                    turn_on = {n for n in ids if self.rows[n][field.lower() + '_off']}
+                edit = partial(self.owner.set_context_active, ids, turn_on, field=field)
+            count = self.change_context(ids, partial(edit, expected=expected, expected_switches=self.inclusion_fingerprint))
+            if self.last_error is None:
                 self.update_footer()
-                self.footer.setText(f"{count} changed · " + self.footer.text())
+                self.footer.setText(f"{int(count)} changed · " + self.footer.text())
 
         def name_checked(self):
             names = {self.groups[n].get('label', '') for n in self.checked}
@@ -3003,38 +3010,30 @@ class App:
             'output': {g['id'] for g in state['groups'] if g.get('output_off')},
         }
 
-    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
-        if type(active) is not bool:
-            raise ValueError("Use True or False")
-        action = 'on' if active else 'off'
-        return bool(self._change_switch(ids, field, action, expected, expected_switches, push))
-
-    def toggle_context(self, ids, field="Whole entry", *, expected=None, expected_switches=None, push=False):
-        return self._change_switch(ids, field, 'toggle', expected, expected_switches, push)
-
     @with_state_lock
-    def _change_switch(self, ids, field, action, expected, expected_switches, push):
+    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
         selected, groups = self._edit_targets(ids, expected, expected_switches)
         off = self._off_by_field()
         if field == 'Whole entry':
-            hidden = off['entry']
-            label = 'context'
+            label, hidden = 'context', off['entry']
         elif field in ('Command', 'Output'):
-            hidden = off[field.lower()]
-            label = field
-            if action == 'on':
-                selected &= hidden
-            else:
-                selected = {n for n in selected if n in hidden or any(switchable_paths(groups[n], field))}
+            label, hidden = field, off[field.lower()]
+            selected = {n for n in selected if n in hidden or
+                        (active is not True and any(switchable_paths(groups[n], field)))}
         else:
             raise ValueError("Choose Whole entry, Command or Output")
-        if action == 'toggle':
-            hidden ^= selected
-        elif action == 'on':
-            hidden.difference_update(selected)
+        if type(active) is bool:
+            on = selected if active else set()
+            label += ' on' if active else ' off'
+        elif isinstance(active, set):
+            on = selected & active
+            label += ' set'
         else:
-            hidden.update(selected)
-        return self._save_switches(groups, off, label + ' ' + action, push, targets=selected)
+            raise ValueError("Use True, False or a set of IDs")
+        hidden.update(selected - on)
+        hidden.difference_update(on)
+        count = self._save_switches(groups, off, label, push, targets=selected)
+        return bool(count) if type(active) is bool else count
 
     @with_state_lock
     def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_switches=None, push=False):
