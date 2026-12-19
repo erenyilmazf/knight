@@ -1619,39 +1619,41 @@ def make_context_window(owner, read_only=False):
             self.reader.setMinimumWidth(330)
             self.splitter.addWidget(self.tree); self.splitter.addWidget(self.reader)
             self.splitter.setSizes([685, 650]); lower_layout.addWidget(self.splitter, 1)
+
+            def key_button(key, label, action):
+                button = QPushButton(f"{key}: {label}")
+                button.setAutoDefault(False)
+                button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+                button.clicked.connect(action)
+                for pane in (self.tree, self.shape_view, self.reader):
+                    shortcut = QShortcut(QKeySequence(key), pane)
+                    shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+                    shortcut.setAutoRepeat(False)
+                    shortcut.activated.connect(button.click)
+                return button
+
+            switches = QHBoxLayout()
+            self.switch_buttons = []
+            for key, label, operation in (
+                ("Q", "Entry ON", partial(owner.set_context_active, active=True)),
+                ("A", "Flip entry", owner.flip_context),
+                ("S", "Flip command", partial(owner.flip_context, field="Command")),
+                ("D", "Flip output", partial(owner.flip_context, field="Output")),
+                ("F", "Keep smaller", partial(owner.set_tool_fields, choice="Smaller")),
+                ("G", "Swap C/O", partial(owner.set_tool_fields, choice="Swap")),
+            ):
+                button = key_button(key, label, partial(self.switch_checked, operation))
+                switches.addWidget(button)
+                self.switch_buttons.append(button)
+            layout.addLayout(switches)
+
             bottom = QHBoxLayout()
-            mark = QPushButton("Check selection"); mark.clicked.connect(lambda: self.mark_selected(True))
-            unmark = QPushButton("Clear checks"); unmark.clicked.connect(self.clear_checks)
-            bottom.addWidget(mark); bottom.addWidget(unmark)
+            bottom.addWidget(key_button("Space", "Check selection", self.mark_selected))
+            bottom.addWidget(key_button("Shift+Space", "Clear checks", self.clear_checks))
             self.name_button = QPushButton("Name checked…")
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
-            self.tool_buttons = []
-            for label, choice, enable, tip in (
-                ("ON: Command", "Command", True, "Turn the entry ON. Command ON, Output OFF."),
-                ("ON: Output", "Output", True, "Turn the entry ON. Command OFF, Output ON."),
-                ("Swap C/O", "Swap", False, "Exchange the two text switches. Leave whole entries as they are."),
-                ("Swap + ON", "Swap", True, "Exchange the two text switches and turn the entries ON."),
-                ("Keep smaller", "Smaller", False, "Keep the shorter saved text by UTF-8 bytes. Skip ties and empty text. Leave whole switches alone."),
-            ):
-                button = QPushButton(label)
-                button.setToolTip(tip + " Checked rows with both texts only. No change to speech or stored images.")
-                button.clicked.connect(partial(self.set_checked_tools, choice, enable))
-                bottom.addWidget(button)
-                self.tool_buttons.append(button)
-            layout.addLayout(bottom)
-            bottom = QHBoxLayout()
             self.footer = QLabel(); self.footer.setWordWrap(True)
-            self.switch_field = QComboBox()
-            self.switch_field.addItems(["Whole entry", "Command", "Output"])
-            self.switch_field.setToolTip("Switch whole entries or just their command or output text. Saved text is kept.")
-            bottom.addWidget(self.switch_field)
-            self.off_checked_button = QPushButton("Turn off checked")
-            self.on_checked_button = QPushButton("Turn on checked")
-            for button, active in ((self.off_checked_button, False), (self.on_checked_button, True)):
-                button.clicked.connect(lambda checked=False, active=active: self.set_checked_active(active))
-                button.setToolTip("Apply the chosen switch only to checked entries.")
-                bottom.addWidget(button)
             self.delete_button = QPushButton("Delete checked"); self.delete_button.clicked.connect(lambda: self.delete_checked())
             bottom.addWidget(self.delete_button)
             close = QPushButton("Close"); close.clicked.connect(self.close); bottom.addWidget(close)
@@ -1703,6 +1705,7 @@ def make_context_window(owner, read_only=False):
             self.search.clear()
             self.kind.setCurrentIndex(0)
             self.select_shape_group(ident)
+            self.tree.setFocus()
 
         def focus_search(self):
             self.search.setFocus()
@@ -1796,25 +1799,17 @@ def make_context_window(owner, read_only=False):
         def update_controls(self):
             allowed = not self.read_only and not self._deleting and not getattr(self.owner, 'busy', False)
             self.add_text_button.setEnabled(allowed)
-            for button in (self.off_checked_button, self.on_checked_button,
-                           self.name_button, self.delete_button, *self.tool_buttons):
+            for button in (self.name_button, self.delete_button, *self.switch_buttons):
                 button.setEnabled(allowed and bool(self.checked))
 
-        def set_checked_active(self, active):
+        def switch_checked(self, operation):
             ids = sorted(self.checked, key=self.positions.get)
             expected = {n: self.fingerprints[n] for n in ids}
-            return self.change_context(ids, lambda: self.owner.set_context_active(
-                ids, active, expected=expected, expected_switches=self.inclusion_fingerprint,
-                field=self.switch_field.currentText(), push=False))
-
-        def set_checked_tools(self, choice, enable):
-            ids = sorted(self.checked, key=self.positions.get)
-            expected = {n: self.fingerprints[n] for n in ids}
-            count = self.change_context(ids, lambda: self.owner.set_tool_fields(
-                ids, choice, enable=enable, expected=expected, expected_switches=self.inclusion_fingerprint))
-            if self.last_error is None:
+            count = self.change_context(ids, lambda: operation(
+                ids, expected=expected, expected_switches=self.inclusion_fingerprint))
+            if type(count) is int and self.last_error is None:
                 self.update_footer()
-                self.footer.setText(f"{int(count)} changed · " + self.footer.text())
+                self.footer.setText(f"{count} changed · " + self.footer.text())
 
         def name_checked(self):
             names = {self.groups[n].get('label', '') for n in self.checked}
@@ -1827,6 +1822,7 @@ def make_context_window(owner, read_only=False):
             if self.read_only or self._deleting or not ids or getattr(self.owner, 'busy', False):
                 return False
             self._deleting = True
+            focus = self.focusWidget()
             self.setEnabled(False)
             previous = self.owner.session.state
             try:
@@ -1850,6 +1846,8 @@ def make_context_window(owner, read_only=False):
                 self._deleting = False
                 self.setEnabled(True)
                 self.update_controls()
+                if focus is not None:
+                    focus.setFocus()
 
 
         def reload(self):
@@ -2151,9 +2149,9 @@ def make_context_window(owner, read_only=False):
                 self._updating = False
             self.update_footer()
 
-        def mark_selected(self, checked):
-            self.set_checks([item.data(0, Qt.ItemDataRole.UserRole)
-                             for item in self.tree.selectedItems()], checked)
+        def mark_selected(self):
+            ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()]
+            self.set_checks(ids, True)
 
         def clear_checks(self):
             self.set_checks(self.checked, False)
@@ -3006,10 +3004,17 @@ class App:
             'output': {g['id'] for g in state['groups'] if g.get('output_off')},
         }
 
-    @with_state_lock
     def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
         if type(active) is not bool:
             raise ValueError("Use True or False")
+        action = 'on' if active else 'off'
+        return bool(self._change_switch(ids, field, action, expected, expected_switches, push))
+
+    def flip_context(self, ids, field="Whole entry", *, expected=None, expected_switches=None, push=False):
+        return self._change_switch(ids, field, 'flip', expected, expected_switches, push)
+
+    @with_state_lock
+    def _change_switch(self, ids, field, action, expected, expected_switches, push):
         selected, groups = self._edit_targets(ids, expected, expected_switches)
         off = self._off_by_field()
         if field == 'Whole entry':
@@ -3018,18 +3023,19 @@ class App:
         elif field in ('Command', 'Output'):
             hidden = off[field.lower()]
             label = field
-            if active:
+            if action == 'on':
                 selected &= hidden
             else:
                 selected = {n for n in selected if n in hidden or any(switchable_paths(groups[n], field))}
         else:
             raise ValueError("Choose Whole entry, Command or Output")
-        if active:
+        if action == 'flip':
+            hidden ^= selected
+        elif action == 'on':
             hidden.difference_update(selected)
         else:
             hidden.update(selected)
-        action = label + (' on' if active else ' off')
-        return bool(self._save_switches(groups, off, action, push, targets=selected))
+        return self._save_switches(groups, off, label + ' ' + action, push, targets=selected)
 
     @with_state_lock
     def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_switches=None, push=False):

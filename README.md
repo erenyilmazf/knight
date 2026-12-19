@@ -320,22 +320,28 @@ Knight on a graphical Linux desktop and press F6:
 .venv/bin/python -m pip install PyQt6
 ```
 
-Check rows, choose **Whole entry**, **Command** or **Output**, then use
-**Turn off checked** or **Turn on checked**. Switching the whole entry
-preserves the two text switches underneath it.
+Highlight rows in the list, then press **Space** to add them to your checks.
+**Shift+Space** clears all checks. Highlighting alone only changes the reader.
 
-The shortcuts act on checked command/output pairs, including checked rows
-outside the filter. They ignore the dropdown.
+Use the buttons or press these keys with the list, shape or reader focused:
 
-- **ON: Command** or **ON: Output** restores the entry, keeps that text on
-  and turns the other text off.
-- **Swap C/O** exchanges the two switches without changing the whole entry.
-  **Swap + ON** also turns the entry on.
-- **Keep smaller** keeps the shorter saved text in each pair by UTF-8 bytes.
-  Ties, empty text and whole-entry switches stay as they are.
+| Key | Action on checked rows (including rows outside the filter) |
+| --- | --- |
+| Q | Turn entries ON. Leave their field switches alone. |
+| A | Flip each entry ON or OFF. |
+| S | Flip only command text. |
+| D | Flip only output text. |
+| F | Keep the smaller command/output text by UTF-8 bytes. Skip ties and empty text. |
+| G | Swap the command and output switches. |
 
-These shortcuts change switches, not saved text. Turning off output text
-alone does not hide a separate image or remove the assistant’s words.
+S and D skip missing fields. F and G need both fields. All four work even
+on OFF entries without turning them on. For example, press F then Q to
+keep the smaller text in each pair and restore the checked entries.
+Switches never erase saved text. Turning off output text leaves the exit
+code, any separate image and the assistant’s words alone.
+
+In F8, `app.flip_context(ids, field="Command")` flips each command;
+`app.set_context_active(ids, False, field="Command")` turns them all off.
 
 - Ctrl+F, type a saved group ID, then press Enter to clear the filters and
   scroll to that row. Typing without Enter still searches text. Jumping does
