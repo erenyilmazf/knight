@@ -327,21 +327,21 @@ Use the buttons or press these keys with the list, shape or reader focused:
 
 | Key | Action on checked rows (including rows outside the filter) |
 | --- | --- |
-| Q | Turn entries ON. Leave their field switches alone. |
-| A | Flip each entry ON or OFF. |
-| S | Flip only command text. |
-| D | Flip only output text. |
+| A | Entry ON/OFF |
+| S | Command ON/OFF |
+| D | Output ON/OFF |
 | F | Keep the smaller command/output text by UTF-8 bytes. Skip ties and empty text. |
 | G | Swap the command and output switches. |
 
+A, S and D toggle one switch per checked row. If one entry is ON and another
+is OFF, A turns the first OFF and the second ON. Press A again to reverse it.
 S and D skip missing fields. F and G need both fields. All four work even
-on OFF entries without turning them on. For example, press F then Q to
-keep the smaller text in each pair and restore the checked entries.
-Switches never erase saved text. Turning off output text leaves the exit
-code, any separate image and the assistant’s words alone.
+on OFF entries without turning them on. Switching off output text leaves
+the exit code, any separate image and the assistant’s words alone.
 
-In F8, `app.flip_context(ids, field="Command")` flips each command;
-`app.set_context_active(ids, False, field="Command")` turns them all off.
+In F8, `app.toggle_context(ids, field="Command")` toggles each command.
+To turn every selected entry on regardless of its previous state, use
+`app.set_context_active(ids, True)`.
 
 - Ctrl+F, type a saved group ID, then press Enter to clear the filters and
   scroll to that row. Typing without Enter still searches text. Jumping does

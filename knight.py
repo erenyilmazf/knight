@@ -1635,10 +1635,9 @@ def make_context_window(owner, read_only=False):
             switches = QHBoxLayout()
             self.switch_buttons = []
             for key, label, operation in (
-                ("Q", "Entry ON", partial(owner.set_context_active, active=True)),
-                ("A", "Flip entry", owner.flip_context),
-                ("S", "Flip command", partial(owner.flip_context, field="Command")),
-                ("D", "Flip output", partial(owner.flip_context, field="Output")),
+                ("A", "Entry ON/OFF", owner.toggle_context),
+                ("S", "Command ON/OFF", partial(owner.toggle_context, field="Command")),
+                ("D", "Output ON/OFF", partial(owner.toggle_context, field="Output")),
                 ("F", "Keep smaller", partial(owner.set_tool_fields, choice="Smaller")),
                 ("G", "Swap C/O", partial(owner.set_tool_fields, choice="Swap")),
             ):
@@ -3010,8 +3009,8 @@ class App:
         action = 'on' if active else 'off'
         return bool(self._change_switch(ids, field, action, expected, expected_switches, push))
 
-    def flip_context(self, ids, field="Whole entry", *, expected=None, expected_switches=None, push=False):
-        return self._change_switch(ids, field, 'flip', expected, expected_switches, push)
+    def toggle_context(self, ids, field="Whole entry", *, expected=None, expected_switches=None, push=False):
+        return self._change_switch(ids, field, 'toggle', expected, expected_switches, push)
 
     @with_state_lock
     def _change_switch(self, ids, field, action, expected, expected_switches, push):
@@ -3029,7 +3028,7 @@ class App:
                 selected = {n for n in selected if n in hidden or any(switchable_paths(groups[n], field))}
         else:
             raise ValueError("Choose Whole entry, Command or Output")
-        if action == 'flip':
+        if action == 'toggle':
             hidden ^= selected
         elif action == 'on':
             hidden.difference_update(selected)
