@@ -379,6 +379,24 @@ In F8, `app.set_context_active(ids, True)` turns all listed entries on;
   prints JSON. Use `content_bytes`, `field_bytes`, `command_off`,
   `output_off` and `context_active` instead of the old input delta fields.
 
+## Switching to session format 2
+
+New sessions start in format 2. For an existing format 1 session, close Knight
+and back up `session.json`. Preview, then convert that file once:
+
+```bash
+log="${KNIGHT_HOME:-$HOME/.local/share/knight}/sessions/NAME/session.json"
+python3 tools/convert_selection.py "$log"
+python3 tools/convert_selection.py --write "$log"
+```
+
+Replace `NAME` with the saved session name. Reopen it normally. The converter
+preserves the groups and moves their switch settings into `off`. Its `entry`,
+`command` and `output` lists contain hidden group IDs. An ID can be in several
+lists. For example, turning an entry back on leaves its hidden command hidden.
+F6, the F8 setters and `context_rows()` work as before. The two versions of
+Knight do not open each other's logs.
+
 ## Other controls
 
 - **Input tokens:** Knight counts saved changes through the API in the
