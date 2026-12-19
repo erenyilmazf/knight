@@ -320,8 +320,10 @@ Knight on a graphical Linux desktop and press F6:
 .venv/bin/python -m pip install PyQt6
 ```
 
-Highlight rows in the list, then press **Space** to add them to your checks.
-**Shift+Space** clears all checks. Highlighting alone only changes the reader.
+Highlight rows in the list. **Space** checks those rows; **Shift+Space**
+unchecks them. Other checks stay put. A faint tint marks checked rows.
+**Clear all checks** also clears checks outside the current filter.
+Checking a row does not change what the model sees.
 
 Use the buttons or press these keys with the list, shape or reader focused:
 

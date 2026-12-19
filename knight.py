@@ -1621,10 +1621,12 @@ def make_context_window(owner, read_only=False):
             self.splitter.setSizes([685, 650]); lower_layout.addWidget(self.splitter, 1)
 
             def key_button(key, label, action):
-                button = QPushButton(f"{key}: {label}")
+                button = QPushButton(f"{key}: {label}" if key else label)
                 button.setAutoDefault(False)
                 button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
                 button.clicked.connect(action)
+                if not key:
+                    return button
                 for pane in (self.tree, self.shape_view, self.reader):
                     shortcut = QShortcut(QKeySequence(key), pane)
                     shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
@@ -1647,8 +1649,9 @@ def make_context_window(owner, read_only=False):
             layout.addLayout(switches)
 
             bottom = QHBoxLayout()
-            bottom.addWidget(key_button("Space", "Check selection", self.mark_selected))
-            bottom.addWidget(key_button("Shift+Space", "Clear checks", self.clear_checks))
+            bottom.addWidget(key_button("Space", "Check selection", partial(self.mark_selected, True)))
+            bottom.addWidget(key_button("Shift+Space", "Uncheck selection", partial(self.mark_selected, False)))
+            bottom.addWidget(key_button(None, "Clear all checks", self.clear_checks))
             self.name_button = QPushButton("Name checked…")
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
@@ -2155,9 +2158,9 @@ def make_context_window(owner, read_only=False):
                 self._updating = False
             self.update_footer()
 
-        def mark_selected(self):
+        def mark_selected(self, checked):
             ids = [item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()]
-            self.set_checks(ids, True)
+            self.set_checks(ids, checked)
 
         def clear_checks(self):
             self.set_checks(self.checked, False)
