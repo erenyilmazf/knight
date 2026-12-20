@@ -876,7 +876,6 @@ class Session:
         groups = self.state["groups"]
         self.state.setdefault("next_group_id", max((g["id"] for g in groups), default=0) + 1)
         self.state.setdefault("wire_outgoing_since", time.time())
-        self.state.setdefault("switch_tracking_since", now())
         self.recover_pending()
         self.save()
 
@@ -1248,26 +1247,7 @@ def context_shape_rows(state, width=64, logarithmic=False):
     return rows
 
 
-def switch_rhythm(state, stamp):
-    """Count whole-entry switch actions in the last six full ten-minute intervals."""
-    at = datetime.fromisoformat(stamp)
-    end = at.replace(minute=at.minute // 10 * 10, second=0, microsecond=0).timestamp()
-    start = end - 3600
-    counts = [0] * 6
-    for edit in state.get('switch_edits', []):
-        slot = int((datetime.fromisoformat(edit['at']).timestamp() - start) // 600)
-        if 0 <= slot < 6:
-            counts[slot] += 1
-    since = response_datetime(state.get('switch_tracking_since'))
-    labels = []
-    for i, count in enumerate(counts):
-        t = start + i * 600
-        value = count if since and since.timestamp() <= t else '?'
-        labels.append(f"{datetime.fromtimestamp(t):%H:%M}={value}")
-    return "Whole-entry ON/OFF edits, last 6 complete 10-min intervals (local start=count; ?=not fully recorded): " + " ".join(labels)
-
-
-def input_shape_items(state, stamp=None):
+def input_shape_items(state):
     """Describe the current selection without reading message text."""
     if not state.get("settings", {}).get("input_shape", False):
         return []
@@ -1296,7 +1276,6 @@ def input_shape_items(state, stamp=None):
     if actions:
         lines.append(f"First: {activity['first']}; latest: {activity['latest']}.")
     lines += [
-        switch_rhythm(state, stamp or now()),
         "Current context selection: saved entries before this request.",
         "Oldest to newest, left-to-right then down; row labels are first..last saved group IDs.",
         "Marks describe selection, not bytes, tokens or time.",
@@ -2586,7 +2565,7 @@ class App:
         stamp = now()
         status = interaction_gap_items(state)
         status.append(input_message(response_gap_text(state, stamp), "developer"))
-        status += input_shape_items(state, stamp)
+        status += input_shape_items(state)
         status += recent_switch_items(state)
         status.append(self.control(mode, remaining, stamp))
         return {

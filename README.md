@@ -355,10 +355,7 @@ For one combined edit, use `app.set_context_active(ids, {"entry": True,
   scroll to that row. Typing without Enter still searches text. Jumping does
   not check the row or change its ON/OFF switch.
 - A removal marker's “initially created” dates describe the original entries,
-  not the deletion. F6 shows an ID's last recorded whole-entry switch. With
-  `input_shape` on, the model sees edit counts for the last six complete
-  ten-minute intervals. `19:20=7` means seven whole-entry edits from 19:20
-  up to 19:30 local time. `?` means a full interval wasn't recorded.
+  not the deletion. F6 shows an ID's last recorded whole-entry switch.
 - The left bar is command text, the right bar output text. Filled means ON,
   outlined means OFF, even on a grey OFF row. Width compares saved text bytes.
 - F6 opens **Newest first**. Choose **Chronological** to reverse the list.
