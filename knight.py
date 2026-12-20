@@ -58,18 +58,18 @@ HUD_TEMPLATE = """================ STATUS ================
 An action is a Bash command.
 agent_id:{agent_id} | wrapper:knight.py
 mode:{mode}
-response:{response}
+allowed_model_output:{response}
 A_OBSERVE := {{a | a is a read-only Bash command}}
 A_ACT := {{a | a is a state-changing Bash command}}
 task:{task}
-action_number:{action_number}
-actions_remaining_after_this:{actions_remaining_after_this}
+model_call_in_run:{action_number}
+model_calls_left_after_this:{actions_remaining_after_this}
 model:{model}
 effort:{effort}
 host:{host} | os:{os} | arch:{arch}
 cwd:{cwd}
 session:{session}
-input_prepared_at:{timestamp}
+Knight prepared this input at {timestamp}.
 ========================================"""
 BASH_TOOL = {
     "type": "function", "name": "bash",
@@ -249,6 +249,8 @@ class API:
                     headers, method="POST")
         try:
             # print(request.data.decode("utf-8"), file=open(Path.home() / "ter-request.txt", "a", encoding="utf-8"), flush=True)
+            if endpoint == "/responses":
+                self.sent_at = now()
             return self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
@@ -336,25 +338,6 @@ def response_datetime(stamp):
         return None
 
 
-def response_gap_text(state, stamp=None):
-    """Elapsed time from receiving the previous response to preparing this call."""
-    previous = response_datetime(state.get("last_response_at"))
-    current = response_datetime(stamp if stamp is not None else now())
-    prefix = "Time since previous response received: "
-    if previous is None or current is None:
-        return prefix + "unknown."
-    seconds = (current - previous).total_seconds()
-    if seconds < 0:
-        return prefix + "unknown (clock moved backwards)."
-    minutes, seconds = divmod(int(seconds), 60)
-    hours, minutes = divmod(minutes, 60)
-    parts = ([f"{hours}h"] if hours else [])
-    if hours or minutes:
-        parts.append(f"{minutes}m")
-    parts.append(f"{seconds}s")
-    return prefix + " ".join(parts) + "."
-
-
 def note_interaction(state, stamp=None):
     """Track gaps between messages, file loads, edits and whole-entry switches."""
     stamp = stamp if stamp is not None else now()
@@ -376,7 +359,7 @@ def interaction_gap_items(state):
         return []
     hours, minutes = divmod(seconds // 60, 60)
     elapsed = f"{hours}h {minutes}m" if hours else f"{minutes}m"
-    return [input_message(f"[Input gap: {elapsed}]", "developer")]
+    return [input_message(f"Knight recorded {elapsed} between consecutive interactions (human messages, file loads, content edits, whole-entry switches).", "developer")]
 
 
 def off_by_field(state):
@@ -1254,32 +1237,34 @@ def input_shape_items(state):
     rows = context_shape_rows(state, logarithmic=True)
     selection = context_selection(state)
     off = set(selection['off'])
+    call = state['calls'] + 1
+    previous = state.get('previous_context', {})
     lines = [
-        f"Session created: {state.get('created_at', '?')} | API calls before this request: {state.get('calls', 0)}",
-        f"Retained entries ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} | "
-        f"deletion markers ON: {len(set(selection['markers']) - off)}/{len(selection['markers'])}",
+        f"Model call {call} in this session | Knight created the session at {state.get('created_at', '?')}",
+        f"Saved entries ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} | "
+        f"Deletion markers ON: {len(set(selection['markers']) - off)}/{len(selection['markers'])}",
     ]
     difference = context_difference(state)
-    if difference is None:
-        lines.append("Previous-request selection: not recorded yet.")
-    else:
-        lines.append(f"Net changes since request {state['previous_context']['call']}: "
-                     f"{len(difference['on'])} ON / {len(difference['off'])} OFF (including markers); "
-                     f"{difference['new']} new entries / {difference['deleted']} deleted entries.")
+    if difference is not None:
+        lines += [
+            f"Comparing selections for model calls {previous['call']} -> {call}:",
+            f"  Whole entries and deletion markers: OFF -> ON: {len(difference['on'])} | ON -> OFF: {len(difference['off'])}",
+            f"  Log entries added: {difference['new']} | deleted: {difference['deleted']}",
+        ]
     activity = selection['activity']
-    baseline = state.get('previous_context', {}).get('activity', {})
-    actions = activity.get('actions', 0) - baseline.get('actions', 0)
+    baseline = previous.get('activity', {})
+    edits = activity.get('actions', 0) - baseline.get('actions', 0)
     switches = activity.get('switches', 0) - baseline.get('switches', 0)
-    period = "since previous request" if 'activity' in state.get('previous_context', {}) else "since recording began"
-    lines.append(f"Context editing {period}: {actions} actions; {switches} entry switches; "
-                 f"total recorded actions: {activity.get('actions', 0)}.")
-    if actions:
-        lines.append(f"First: {activity['first']}; latest: {activity['latest']}.")
+    period = f"since model call {previous['call']}" if 'activity' in previous else "since tracking began"
+    lines.append(f"Whole-entry edits {period}: {edits} | Individual ON/OFF changes: {switches}")
+    if edits == 1:
+        lines.append(f"Whole-entry edit at {activity['latest']}")
+    elif edits:
+        lines.append(f"First edit in this period: {activity['first']} | Last edit: {activity['latest']}")
+    lines.append(f"Whole-entry edits recorded in this session: {activity.get('actions', 0)}")
     lines += [
-        "Current context selection: saved entries before this request.",
-        "Oldest to newest, left-to-right then down; row labels are first..last saved group IDs.",
-        "Marks describe selection, not bytes, tokens or time.",
-        "| ON   - OFF   [.] 1–9   [..] 10–99   [...] 100–999 … deleted IDs; [?] unknown; one bracket pair = one deletion marker",
+        "Saved entries, oldest first. Read across, then down. Row labels: first..last group IDs.",
+        "| ON   - OFF   [.] 1–9 deleted IDs   [..] 10–99   [...] 100–999 …   [?] unknown count",
     ]
     for row in rows:
         lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  " + ''.join(token for _, token in row))
@@ -2564,7 +2549,9 @@ class App:
         history = self.session.context()
         stamp = now()
         status = interaction_gap_items(state)
-        status.append(input_message(response_gap_text(state, stamp), "developer"))
+        sent_at = state.get("previous_context", {}).get("sent_at")
+        if sent_at:
+            status.append(input_message(f"Knight last sent input to the model at {sent_at}.", "developer"))
         status += input_shape_items(state)
         status += recent_switch_items(state)
         status.append(self.control(mode, remaining, stamp))
@@ -2842,6 +2829,7 @@ class App:
                 if session.state.get("last_interaction_at") == last_interaction_at:
                     session.state.pop("pending_input_gap_seconds", None)
                 session.state["last_response_at"] = received_at
+                session.state["previous_context"]["sent_at"] = self.api.sent_at
                 elapsed = time.monotonic() - started
                 group.update(response_id=final.get("id"), status=final.get("status"),
                              usage=final.get("usage"), api_seconds=elapsed, service_tier=final.get("service_tier"))

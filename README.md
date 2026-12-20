@@ -282,10 +282,15 @@ permissions of whoever launched Knight; model requests use that user’s API acc
 
 ## What goes into each model call
 
-`input` holds the selected history. Each response timestamp follows the
-returned items and any Bash result. `instructions` holds the current HUD
-(including the configured model), elapsed time, optional shape and temporary
-switch notices. The token counter includes both fields.
+`input` holds the selected history. The time Knight received each model output
+follows that output and any Bash result. `instructions` holds the current HUD,
+optional shape and temporary switch notices. The token counter includes both fields.
+
+Knight timestamps model input as it starts sending it, not when it counts tokens.
+After the model call returns, Knight saves that time in `previous_context.sent_at`
+and shows it on the next call, even with `input_shape` off. No timestamp is
+inferred from older logs. The shape compares whole entries and deletion markers;
+command-only and output-only edits do not count as whole-entry switches.
 
 If you send a message while Knight counts tokens, it is saved immediately
 but follows that call's response in the history. The next call can see it.
