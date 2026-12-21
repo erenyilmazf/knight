@@ -338,30 +338,6 @@ def response_datetime(stamp):
         return None
 
 
-def note_interaction(state, stamp=None):
-    """Track gaps between messages, file loads, edits and whole-entry switches."""
-    stamp = stamp if stamp is not None else now()
-    previous = state.get("last_interaction_at")
-    if previous is None:
-        previous = next((g.get("time") for g in reversed(state.get("groups", []))
-                         if g.get("kind") in {"human", "human-file", "reference"}), None)
-    before, current = response_datetime(previous), response_datetime(stamp)
-    if before is not None and current is not None:
-        seconds = (current - before).total_seconds()
-        if seconds > 1800:
-            state["pending_input_gap_seconds"] = int(seconds)
-    state["last_interaction_at"] = stamp
-
-
-def interaction_gap_items(state):
-    seconds = state.get("pending_input_gap_seconds")
-    if type(seconds) is not int or seconds <= 1800:
-        return []
-    hours, minutes = divmod(seconds // 60, 60)
-    elapsed = f"{hours}h {minutes}m" if hours else f"{minutes}m"
-    return [input_message(f"Knight recorded {elapsed} between consecutive interactions (human messages, file loads, content edits, whole-entry switches).", "developer")]
-
-
 def off_by_field(state):
     return {field: set(ids) for field, ids in state['off'].items()}
 
@@ -879,8 +855,6 @@ class Session:
 
     @with_state_lock
     def group(self, kind, items, note=""):
-        if kind in {"human", "human-file", "reference"}:
-            note_interaction(self.state)
         group = self._new_group(kind, items, note)
         self.state["groups"].append(group)
         self.save()
@@ -1247,7 +1221,8 @@ def input_shape_items(state):
     difference = context_difference(state)
     if difference is not None:
         lines += [
-            f"Comparing selections for model calls {previous['call']} -> {call}:",
+            "Changes in which saved context entries Knight included in the model input, "
+            f"call {previous['call']} -> call {call}:",
             f"  Whole entries and deletion markers: OFF -> ON: {len(difference['on'])} | ON -> OFF: {len(difference['off'])}",
             f"  Log entries added: {difference['new']} | deleted: {difference['deleted']}",
         ]
@@ -2548,7 +2523,7 @@ class App:
         state = self.session.state
         history = self.session.context()
         stamp = now()
-        status = interaction_gap_items(state)
+        status = []
         sent_at = state.get("previous_context", {}).get("sent_at")
         if sent_at:
             status.append(input_message(f"Knight last sent input to the model at {sent_at}.", "developer"))
@@ -2784,7 +2759,6 @@ class App:
                                and isinstance(item.get("output"), list)
                                and any(part.get("type") == "input_image" for part in item["output"])]
                 selection = context_selection(session.state)
-                last_interaction_at = session.state.get("last_interaction_at")
                 # Messages arriving during token counting belong after this response.
                 response_position = len(session.state["groups"])
                 reserved_group = session._new_group("request", [], mode)
@@ -2826,8 +2800,6 @@ class App:
             final = self.api.generate(body)
             with session.state_lock:
                 received_at = now()
-                if session.state.get("last_interaction_at") == last_interaction_at:
-                    session.state.pop("pending_input_gap_seconds", None)
                 session.state["last_response_at"] = received_at
                 session.state["previous_context"]["sent_at"] = self.api.sent_at
                 elapsed = time.monotonic() - started
@@ -3098,7 +3070,6 @@ class App:
             state['context_activity'] = activity
             edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
             state['switch_edits'] = previous.get('switch_edits', []) + [edit]
-            note_interaction(state)
         self._save_context_change(state, event, push)
         return len(changed)
 
@@ -3174,7 +3145,6 @@ class App:
         previous = s.state
         groups = list(previous['groups']); groups[index] = replacement
         s.state = dict(previous, groups=groups)
-        note_interaction(s.state, stamp)
         try:
             s.save()
         except BaseException:
