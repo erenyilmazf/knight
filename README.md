@@ -282,171 +282,34 @@ permissions of whoever launched Knight; model requests use that user’s API acc
 
 ## What goes into each model call
 
-`input` holds the selected history. The time Knight received each model output
-follows that output and any Bash result. `instructions` holds the current HUD,
-optional shape and temporary switch notices. The token counter includes both fields.
-
-Knight timestamps model input as it starts sending it, not when it counts tokens.
-After the model call returns, Knight saves that time in `previous_context.sent_at`
-and shows it on the next call, even with `input_shape` off. No timestamp is
-inferred from older logs. The shape compares whole entries and deletion markers;
-command-only and output-only edits do not count as whole-entry switches.
-
-If you send a message while Knight counts tokens, it is saved immediately
-but follows that call's response in the history. The next call can see it.
-A failed or cancelled count creates no model call. Group IDs can skip a
-number if a later message was already saved during the count.
-
-With `reasoning_context` set to `current_turn`, Knight omits reasoning items
-before the last user-role message in the selected history. A human message,
-loaded text or Wire batch can start a new turn, even between Bash calls.
-An OFF row or a developer notice doesn't. With no included user message,
-Knight keeps the selected reasoning. `auto` and `all_turns` leave filtering
-to the API. F6 shows the outgoing reasoning bytes; the saved items stay on disk.
-
-Knight keeps tool images in the history across Bash steps. After a completed
-reply without a function call, images sent with that reply are replaced by
-notices in future inputs. The saved images remain until you remove them.
-
-Changing earlier history in F6 can affect reasoning reuse. If the API returns
-`input_transformations`, Knight saves it on that call's group in session.json,
-not in the conversation. A missing field is not evidence of reuse.
-
-The terminal shows how many reasoning items Knight sent and how many matching
-IDs the API reported removing. An empty list gives `0 reported removed`; a
-missing list gives `diagnostics unavailable`. Neither proves the model used an item.
+Knight sends the selected history in `input` and the current HUD in `instructions`.
+Switch an entry off and the model sees a marker in its place. The entry stays in
+`session.json`, so you can switch it back on later.
 
 ## Hand compaction in the F6 editor
 
-For the graphical editor, install PyQt6 once in the same environment, then run
-Knight on a graphical Linux desktop and press F6:
+Install PyQt6 once for the graphical editor:
 
 ```bash
 .venv/bin/python -m pip install PyQt6
 ```
 
-Highlight rows in the list. **Space** checks those rows; **Shift+Space**
-unchecks them. Other checks stay put. A faint tint marks checked rows.
-**Clear all checks** also clears checks outside the current filter.
-Checking a row does not change what the model sees.
+Press F6. Highlight rows and press Space to check them. Shift+Space unchecks them.
 
-With the list, shape or reader focused, draft an edit with keys or buttons.
-The digits are **Entry, Command, Output**, in that order. `1` means ON, `0`
-means OFF and `-` keeps each row's current setting.
-
-| Draft | Entry | Command | Output |
-| --- | --- | --- | --- |
-| ON | A | S | D |
+|     | Entry | Command | Output |
+| --- | :---: | :-----: | :----: |
+| ON  | A | S | D |
 | OFF | Z | X | C |
 
-- **R** applies the draft once to all currently checked rows, including those
-  outside the filter. The draft resets to `---`; the checks stay.
-- **Backspace** clears only the draft. Closing F6 discards any unapplied draft.
-- Example: **A X D** shows `101`. Press **R** to restore entries, hide commands
-  and show outputs. **X R** hides commands without changing anything else.
-- With an empty draft, **F** immediately keeps the smaller command/output text
-  by UTF-8 bytes (skipping ties and empty text), and **G** immediately swaps
-  the two switches. Both require a pair and preserve the whole-entry switch.
+Press R to apply the edit to all checked rows, including those out of view.
+Backspace clears the draft.
 
-Command and output switches work under OFF entries and skip missing fields.
-Hiding output text leaves the exit code, separate images and assistant text alone.
-
-In F8, `app.set_context_active(ids, True)` turns all listed entries on;
-`app.set_context_active(ids, False, field="Command")` hides their commands.
-For one combined edit, use `app.set_context_active(ids, {"entry": True,
-"command": False, "output": True})`. Omit keys to keep those settings unchanged.
-
-- Ctrl+F, type a saved group ID, then press Enter to clear the filters and
-  scroll to that row. Typing without Enter still searches text. Jumping does
-  not check the row or change its ON/OFF switch.
-- A removal marker's “initially created” dates describe the original entries,
-  not the deletion. F6 shows an ID's last recorded whole-entry switch.
-- The left bar is command text, the right bar output text. Filled means ON,
-  outlined means OFF, even on a grey OFF row. Width compares saved text bytes.
-- F6 opens **Newest first**. Choose **Chronological** to reverse the list.
-  Neither order changes the shape or the saved history.
-- **Text KiB** counts UTF-8 message text plus enabled command and output text.
-  It counts Wire message bodies, removal marker text and recorded errors not
-  already in a message. It excludes reasoning, image data, JSON packaging,
-  archived output and display labels. This is not a token count.
-- An OFF row shows the same text size it would have if turned on. The footer
-  sums the unrounded bytes for all checked rows, even those outside the filter.
-  **Largest first** sorts ON and OFF rows separately, ON first.
-- **Remove image** beside a stored tool image replaces just that image with
-  `[Image removed]`. The command, result text and original file stay. Knight
-  checks the entry into local Git before removal; a push is not required.
-- **Add text…** saves a message. **Name checked…** labels the checked entries;
-  choose **Named** to filter them. In the ordinary list, a `*` marks each named
-  row. `[name: 1/2 ON]` means one of two saved entries with that name is on,
-  even if a filter hides its partner. Names never link switches; the count is
-  for whole entries, not command or output fields.
-- Rows are always compact. Select shape text and press Ctrl+C to copy it,
-  or use **Save text…** for the whole displayed shape.
-- In a terminal without PyQt6 or a graphical display, F6 shows a text table.
-  In F8, `app.show_context()` shows the same text sizes in bytes, with
-  saved command/output sizes and their switches. `app.show_context(True)`
-  prints JSON. Use `content_bytes`, `field_bytes`, `command_off`,
-  `output_off` and `context_active` instead of the old input delta fields.
-
-## Switching to session format 2
-
-New sessions start in format 2. For an existing format 1 session, close Knight
-and back up `session.json`. Preview, then convert that file once:
-
-```bash
-log="${KNIGHT_HOME:-$HOME/.local/share/knight}/sessions/NAME/session.json"
-python3 tools/convert_selection.py "$log"
-python3 tools/convert_selection.py --write "$log"
-```
-
-Replace `NAME` with the saved session name. Reopen it normally. The converter
-preserves the groups and moves their switch settings into `off`. Its `entry`,
-`command` and `output` lists contain hidden group IDs. An ID can be in several
-lists. For example, turning an entry back on leaves its hidden command hidden.
-F6, the F8 setters and `context_rows()` work as before. The two versions of
-Knight do not open each other's logs.
-
-## Other controls
-
-- **Input tokens:** Knight counts saved changes through the API in the
-  background. `(saved text)` is the next text-request preview; `(request)` is
-  the count before generation. Unfinished typing is excluded.
-- **Session files:** `session.json` and `context_edges.tsv` live under
-  `$KNIGHT_HOME/sessions/<name>/`. The shared Wire journal is
-  `$KNIGHT_HOME/messages.jsonl`. Automatic Git pushes default to off;
-  `app.record_git("manual", push=True)` pushes if you configure an upstream.
-- **Voice (F2):** install `openai` in `.venv` and PipeWire’s `pw-record` on
-  Linux. The transcription model is set in `tools/voice.py`.
-- **Bash working directory:** in F8, set `session.state["cwd"] = str(Path.home())`
-  and call `session.save()`.
-
-## Wire
-
-Use the session ID printed when the console opens as the recipient, or set
-`LAB_WIRE_HANDLE` before launch to give a session an additional address.
-
-```bash
-python3 tools/wire.py say YOUR_ID "Message text" --to RECIPIENT_ID
-python3 tools/wire.py read --for YOUR_ID
-```
-
-Consoles import addressed messages before a request; writing a Wire message
-does not wake a console or allocate calls. Messages sent by a session to
-`human` are also retained in that session. `LAB_WIRE_FILE` overrides the journal
-path for both tools; `LAB_WIRE_RECEIVE=0` disables automatic intake.
-
-## A first task
-
-In a working directory of your choice, ask an agent to inspect a small source
-file, run it, and explain the result. Keep the conversation open, toggle an old
-entry in the F6 context window, and inspect the next request. The saved `session.json`
-records the interaction for later review.
+For the example above, `A X D R` turns the entry on, hides `cat frame-002.csv`
+and keeps the coordinates.
 
 ## Project
 
 InventionLab · Eren Yilmaz and AI agents · Linux
-
-Public source: `knight.py`, `tools/wire.py`, `tools/voice.py`.
 
 ## Licence
 
