@@ -2982,6 +2982,7 @@ class App:
             raise ValueError("Context changed; refresh")
         return selected, groups
 
+    # Change which entry contents Knight includes in model input.
     @with_state_lock
     def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False, field="Whole entry", *, action=None):
         selected, groups = self._edit_targets(ids, expected, expected_attributes)
@@ -3081,6 +3082,7 @@ class App:
         self._save_context_change(state, event, push)
         return len(changed)
 
+    # Name entries for lookup without changing model input.
     @with_state_lock
     def name_entries(self, ids, name, *, expected=None, expected_attributes=None):
         selected, _ = self._edit_targets(ids, expected, expected_attributes)
