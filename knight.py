@@ -339,11 +339,11 @@ def response_datetime(stamp):
 
 
 def off_by_field(state):
-    return {field: set(ids) for field, ids in state['off'].items()}
+    return {field: set(ids) for field, ids in state['attributes']['off'].items()}
 
 
 def context_off_ids(state):
-    off = set(state['off']['entry'])
+    off = set(state['attributes']['off']['entry'])
     return {g['id'] for g in state['groups'] if g['id'] in off}
 
 
@@ -629,6 +629,7 @@ def context_sizes(state, view):
     sizes = {}
     for group, items in zip(state["groups"], view):
         row = entry_measure(group, off)
+        row["label"] = state["attributes"]["labels"].get(str(group["id"]), "")
         row["context_active"] = group["id"] not in off["entry"]
         reasoning = [item for item in items if item.get("type") == "reasoning"]
         row["reasoning_bytes"] = len(payload_bytes(reasoning)) if reasoning else 0
@@ -743,10 +744,10 @@ def deletion_marker(anchor, kind, rows):
             "items": [], key: rows}
 
 
-def compact_deletion_groups(groups, off_groups=()):
-    """Join adjacent enabled markers of the same kind without merging their deletion records."""
+def compact_deletion_groups(groups, separate=()):
+    """Hidden and named markers keep their own IDs."""
     result = []
-    off = set(off_groups)
+    separate = set(separate)
     for group in groups:
         rows = marker_rows(group)
         if rows is None:
@@ -755,7 +756,7 @@ def compact_deletion_groups(groups, off_groups=()):
         kind = "gap" if group.get("kind") == "gap" else "deletion"
         key = "gap_rows" if kind == "gap" else "deletion_rows"
         if (result and result[-1].get("kind") == kind and marker_rows(result[-1]) is not None
-                and group['id'] not in off and result[-1]['id'] not in off):
+                and group['id'] not in separate and result[-1]['id'] not in separate):
             anchor = result.pop()
             rows = anchor[key] + rows
         else:
@@ -764,7 +765,7 @@ def compact_deletion_groups(groups, off_groups=()):
     return result
 
 
-def delete_in_place(groups, selected, stamp, call, off_groups=()):
+def delete_in_place(groups, selected, stamp, call, separate=()):
     result = []
     i = 0
     while i < len(groups):
@@ -792,7 +793,7 @@ def delete_in_place(groups, selected, stamp, call, off_groups=()):
             if all(calls):
                 row["calls"] = [int(number) for number in calls]
             result.append(deletion_marker(removed[0], "gap", [row]))
-    return compact_deletion_groups(result, set(off_groups) - set(selected))
+    return compact_deletion_groups(result, set(separate) - set(selected))
 
 
 def with_state_lock(method):
@@ -817,17 +818,20 @@ class Session:
         self.state_path = self.path / "session.json"
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
-            if self.state.get("format") != 2:
-                raise ValueError("Expected session format 2. Convert format 1 with convert_selection.py; no data changed.")
-            off = self.state.get("off")
+            if self.state.get("format") != 3:
+                raise ValueError("Expected session format 3. Close Knight and run tools/convert_selection.py --write on this session.json.")
+            attributes = self.state.get("attributes")
+            if not isinstance(attributes, dict) or not isinstance(attributes.get("labels"), dict):
+                raise ValueError("Missing entry attributes; no data changed")
+            off = attributes.get("off")
             if not isinstance(off, dict) or not all(isinstance(off.get(key), list) for key in ("entry", "command", "output")):
                 raise ValueError("Missing switch lists; no data changed")
             self.state["settings"] = dict(DEFAULTS, **self.state["settings"])
         else:
             self.state = {
-                "format": 2, "id": uuid4().hex[:8], "created_at": now(),
+                "format": 3, "id": uuid4().hex[:8], "created_at": now(),
                 "cwd": str(Path.home()), "settings": dict(DEFAULTS),
-                "off": {"entry": [], "command": [], "output": []},
+                "attributes": {"off": {"entry": [], "command": [], "output": []}, "labels": {}},
                 "groups": [], "calls": 0, "pending": None,
                 "cache_key": "knight-" + uuid4().hex,
             }
@@ -1186,7 +1190,7 @@ def context_shape_rows(state, width=64, logarithmic=False):
     if not isinstance(width, int) or width < 1:
         raise ValueError("Shape width must be a positive integer")
     width = min(width, 64)
-    off = set(state['off']['entry'])
+    off = set(state['attributes']['off']['entry'])
     rows, row, used = [], [], 0
     for group in state.get('groups', []):
         removed = marker_rows(group)
@@ -1252,7 +1256,7 @@ def history_sizes(state, view):
     def size(rows):
         return len(payload_bytes([item for row in rows for item in row]))
     current = size(view)
-    if not state['off']['entry']:
+    if not state['attributes']['off']['entry']:
         return current, current
     return current, size(selected_view(state, []))
 
@@ -1738,7 +1742,7 @@ def make_context_window(owner, read_only=False):
             current = next((g for g in state['groups'] if g['id'] == ident), None)
             if (list(self.groups) != [g['id'] for g in state['groups']]
                     or current is None or payload_bytes(current) != self.fingerprints.get(ident)
-                    or state['off'] != self.shape_snapshot['off']):
+                    or state['attributes'] != self.shape_snapshot['attributes']):
                 self.reload()
             if ident not in self.nodes:
                 self.footer.setText('That entry is no longer saved; shape refreshed.')
@@ -1785,18 +1789,20 @@ def make_context_window(owner, read_only=False):
                 edit = partial(self.owner.set_context_active, ids, self.draft.copy())
             else:
                 edit = partial(self.owner.set_tool_fields, ids, choice)
-            count = self.change_context(ids, partial(edit, expected=expected, expected_switches=self.shape_snapshot['off']))
+            count = self.change_context(ids, partial(edit, expected=expected, expected_attributes=self.shape_snapshot['attributes']))
             if count is not False:
                 self.draft.clear()
                 self.update_footer()
                 self.footer.setText(f"{count} changed · " + self.footer.text())
 
         def name_checked(self):
-            names = {self.groups[n].get('label', '') for n in self.checked}
+            names = {self.rows[n]['label'] for n in self.checked}
             name, ok = QInputDialog.getText(self, "Name checked entries", "Name (leave blank to clear):",
                                             text=names.pop() if len(names) == 1 else '')
             if ok:
-                self.change_context(self.checked, lambda: self.owner.name_entries(self.checked, name))
+                expected = {n: self.fingerprints[n] for n in self.checked}
+                self.change_context(self.checked, partial(self.owner.name_entries, self.checked, name,
+                                    expected=expected, expected_attributes=self.shape_snapshot['attributes']))
 
         def change_context(self, ids, action):
             if self.read_only or self._deleting or not ids or getattr(self.owner, 'busy', False):
@@ -1861,7 +1867,7 @@ def make_context_window(owner, read_only=False):
                 self.targets[n] = [row[3] for row in sections]
                 largest_field = max(largest_field, max(sizes.values(), default=0))
             self.item_delegate.field_scale = math.log2(1 + largest_field / 128)
-            self.terms = {n: (self.groups[n].get('label', '') + "\n" + "\n".join(t for _, t, _ in parts)).casefold()
+            self.terms = {n: (self.rows[n]['label'] + "\n" + "\n".join(t for _, t, _ in parts)).casefold()
                           for n, parts in self.parts.items()}
             self.checked.intersection_update(self.groups)
             self.populate(anchor, scroll)
@@ -1890,11 +1896,11 @@ def make_context_window(owner, read_only=False):
             self.tree.clear(); self.nodes = {}
             names = {"request": "Run", "human": "Human", "human-file": "Human", "peer": "Wire", "reference": "Loaded text", "gap": "Gap", "deletion": "Receipt"}
             label_counts = {}
-            for n, group in self.groups.items():
-                label = group.get('label')
+            for row in self.rows.values():
+                label = row['label']
                 if label:
                     on, total = label_counts.get(label, (0, 0))
-                    label_counts[label] = (on + int(self.rows[n]['context_active']), total + 1)
+                    label_counts[label] = (on + int(row['context_active']), total + 1)
             for n in ids:
                 g, r = self.groups[n], self.rows[n]
                 kind = names.get(g['kind'], g['kind'])
@@ -1902,7 +1908,7 @@ def make_context_window(owner, read_only=False):
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
                     if r[field]:
                         preview = badge + ' ' + preview
-                label = g.get('label')
+                label = r['label']
                 if label:
                     on, total = label_counts[label]
                     kind = '* ' + kind
@@ -1932,7 +1938,7 @@ def make_context_window(owner, read_only=False):
             if kind == 'All entries':
                 return True
             if kind == 'Named':
-                return bool(group.get('label'))
+                return bool(self.rows[n]['label'])
             kinds = {'Human': ('human', 'human-file'), 'Runs': ('request',), 'Wire': ('peer',),
                      'Loaded text': ('reference',), 'Deletion markers': ('gap', 'deletion')}
             return group['kind'] in kinds[kind]
@@ -1985,8 +1991,8 @@ def make_context_window(owner, read_only=False):
             for field, size in r['field_bytes'].items():
                 switch = 'OFF' if r[field.lower() + '_off'] else 'ON'
                 heading += f" · {field} switch {switch} ({size:,} B saved)"
-            if g.get('label'):
-                heading += " · " + g['label']
+            if r['label']:
+                heading += " · " + r['label']
             chunks.append(f"<p>{esc(heading)}</p>")
             for index, (title, text, folded) in enumerate(self.parts[n]):
                 path = self.targets[n][index]
@@ -2089,7 +2095,7 @@ def make_context_window(owner, read_only=False):
             if path is None:
                 return False
             return self.change_context([n], lambda: self.owner.edit_context(
-                n, path, text, expected=self.fingerprints[n], expected_switches=self.shape_snapshot['off']))
+                n, path, text, expected=self.fingerprints[n], expected_attributes=self.shape_snapshot['attributes']))
 
         def toggle_section(self, url):
             value = url.toString()
@@ -2173,7 +2179,7 @@ def make_context_window(owner, read_only=False):
                 return False
             current = {g['id']: g for g in self.owner.session.state['groups']}
             if (self.owner.session.state['id'] != self.ident or getattr(self.owner, 'busy', False)
-                    or self.owner.session.state['off'] != self.shape_snapshot['off']
+                    or self.owner.session.state['attributes'] != self.shape_snapshot['attributes']
                     or any(n not in current or payload_bytes(current[n]) != self.fingerprints[n] for n in ids)):
                 self.last_error = "Context changed. Refresh and check the entries again."
                 self.footer.setText(self.last_error)
@@ -2183,7 +2189,7 @@ def make_context_window(owner, read_only=False):
             self.footer.setText("Saving local checkpoint and deleting selection…")
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
             try:
-                self.owner.delete(ids, push=False, expected_switches=self.shape_snapshot['off'])
+                self.owner.delete(ids, push=False, expected_attributes=self.shape_snapshot['attributes'])
                 self.changed = True
                 self.checked.clear()
                 self.reload()
@@ -2962,7 +2968,7 @@ class App:
         print("text B=UTF-8 text if whole entry ON; cmd/out=saved field bytes (off excluded from text B). "
               "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. All bytes, not tokens.")
 
-    def _edit_targets(self, ids, expected=None, expected_switches=None):
+    def _edit_targets(self, ids, expected=None, expected_attributes=None):
         s = self.session
         if self.busy or s.state.get('pending'):
             raise ValueError("Wait for the current call to finish")
@@ -2970,15 +2976,15 @@ class App:
         groups = {g['id']: g for g in s.state['groups']}
         if not selected or not selected <= groups.keys():
             raise ValueError("Choose existing entries")
-        if expected_switches is not None and expected_switches != s.state['off']:
-            raise ValueError("Context switches changed; refresh")
+        if expected_attributes is not None and expected_attributes != s.state['attributes']:
+            raise ValueError("Names or switches changed; refresh")
         if expected is not None and any(expected.get(n) != payload_bytes(groups[n]) for n in selected):
             raise ValueError("Context changed; refresh")
         return selected, groups
 
     @with_state_lock
-    def set_context_active(self, ids, active, expected=None, expected_switches=None, push=False, field="Whole entry"):
-        selected, groups = self._edit_targets(ids, expected, expected_switches)
+    def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False, field="Whole entry", *, action=None):
+        selected, groups = self._edit_targets(ids, expected, expected_attributes)
         off = off_by_field(self.session.state)
         if isinstance(active, dict):
             if field != 'Whole entry' or not active.keys() <= {'entry', 'command', 'output'}:
@@ -3009,17 +3015,19 @@ class App:
             hidden.difference_update(on)
             if not isinstance(active, dict):
                 targets = eligible
-        count = self._save_switches(off, label, push, targets=targets)
+        count = self._save_switches(off, action or label, push, targets=targets)
         return bool(count) if type(active) is bool else count
 
     @with_state_lock
-    def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_switches=None, push=False):
+    def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_attributes=None, push=False):
         """Set both text switches. With enable=True, also turn on the whole entry."""
         if choice not in ("Command", "Output", "Swap", "Smaller") or type(enable) is not bool:
             raise ValueError("Choose Command, Output, Swap or Smaller and a boolean enable")
-        selected, groups = self._edit_targets(ids, expected, expected_switches)
+        selected, groups = self._edit_targets(ids, expected, expected_attributes)
         off = off_by_field(self.session.state)
-        for n in sorted(selected):
+        pairs = set()
+        desired = {'command': set(), 'output': set()}
+        for n in selected:
             group = groups[n]
             if group['kind'] != 'request':
                 continue
@@ -3031,19 +3039,18 @@ class App:
                 if not min(sizes.values()) or sizes['Command'] == sizes['Output']:
                     continue
                 keep = min(sizes, key=sizes.get)
-            if choice == 'Swap':
-                hide_command, hide_output = n in off['output'], n in off['command']
-            else:
-                hide_command, hide_output = keep == 'Output', keep == 'Command'
-            for field, hide in (('command', hide_command), ('output', hide_output)):
-                if hide:
-                    off[field].add(n)
-                else:
-                    off[field].discard(n)
-            if enable:
-                off['entry'].discard(n)
+            pairs.add(n)
+            if choice != 'Swap':
+                desired[keep.lower()].add(n)
+        if not pairs:
+            return 0
+        if choice == 'Swap':
+            desired['command'] = pairs - off['output']
+            desired['output'] = pairs - off['command']
+        if enable:
+            desired['entry'] = True
         action = 'tool fields ' + choice + (' + ON' if enable else '')
-        return self._save_switches(off, action, push)
+        return self.set_context_active(pairs, desired, push=push, action=action)
 
     def _save_switches(self, off, action, push, *, targets=None):
         previous = self.session.state
@@ -3056,7 +3063,8 @@ class App:
             return 0
         ids = changed if targets is None else targets
         event = action + ' ' + compact_group_ids(sorted(ids))
-        state = dict(previous, off={field: sorted(ids) for field, ids in off.items()})
+        updated = {field: sorted(ids) for field, ids in off.items()}
+        state = dict(previous, attributes=dict(previous['attributes'], off=updated))
         if whole:
             self.record_git('before ' + event, required=True, already_saved=True)
             update_context_changes(state, previous)
@@ -3074,20 +3082,20 @@ class App:
         return len(changed)
 
     @with_state_lock
-    def name_entries(self, ids, name):
-        selected, groups = self._edit_targets(ids)
+    def name_entries(self, ids, name, *, expected=None, expected_attributes=None):
+        selected, _ = self._edit_targets(ids, expected, expected_attributes)
+        previous = self.session.state
+        attributes = previous['attributes']
+        labels = attributes['labels'].copy()
         name = name.strip()
-        changed = [n for n in selected if groups[n].get('label') != (name or None)]
-        if not changed:
-            return False
-        for n in changed:
-            group = groups[n].copy()
+        for n in selected:
             if name:
-                group['label'] = name
+                labels[str(n)] = name
             else:
-                group.pop('label', None)
-            groups[n] = group
-        state = dict(self.session.state, groups=list(groups.values()))
+                labels.pop(str(n), None)
+        if labels == attributes['labels']:
+            return False
+        state = dict(previous, attributes=dict(attributes, labels=labels))
         self._save_context_change(state, 'name entries')
         return True
 
@@ -3104,13 +3112,13 @@ class App:
             raise ValueError("Memory change saved; Git recording/sync is still due")
 
     @with_state_lock
-    def edit_context(self, group_id, path, text, expected=None, push=False, *, expected_switches=None):
+    def edit_context(self, group_id, path, text, expected=None, push=False, *, expected_attributes=None):
         """Save a local Git checkpoint before changing text or removing an image."""
         s = self.session
         if getattr(self, "busy", False):
             raise ValueError("Wait for the current call to finish")
-        if expected_switches is not None and expected_switches != s.state['off']:
-            raise ValueError("Context switches changed; refresh")
+        if expected_attributes is not None and expected_attributes != s.state['attributes']:
+            raise ValueError("Names or switches changed; refresh")
         index = next((i for i, g in enumerate(s.state['groups']) if g['id'] == group_id), None)
         if index is None:
             raise ValueError("This entry no longer exists; refresh")
@@ -3156,23 +3164,28 @@ class App:
 
 
     @with_state_lock
-    def delete(self, ids, *, push=True, expected_switches=None):
+    def delete(self, ids, *, push=True, expected_attributes=None):
         s = self.session
-        if expected_switches is not None and expected_switches != s.state['off']:
-            raise ValueError("Context switches changed; refresh")
+        if expected_attributes is not None and expected_attributes != s.state['attributes']:
+            raise ValueError("Names or switches changed; refresh")
         groups = s.state["groups"]
         selected = set(ids)
         if not selected or not selected <= {g["id"] for g in groups}:
             raise ValueError("Use entry IDs from the context window")
         self.record_git("before delete " + " ".join(map(str, ids)), required=True)
-        replacement = delete_in_place(groups, selected, now(), s.state["calls"], s.state["off"]["entry"])
+        attributes = s.state['attributes']
+        labels = attributes['labels'].copy()
+        for n in selected:
+            labels.pop(str(n), None)
+        separate = set(attributes['off']['entry']) | set(map(int, labels))
+        replacement = delete_in_place(groups, selected, now(), s.state["calls"], separate)
         previous = s.state
         s.state = dict(previous, groups=replacement)
         if 'context_changes' in previous:
             s.state['context_changes'] = {key: [n for n in values if n not in selected]
                                           for key, values in previous['context_changes'].items()}
-        s.state['off'] = {key: [n for n in ids if n not in selected]
-                          for key, ids in previous['off'].items()}
+        off = {key: [n for n in ids if n not in selected] for key, ids in attributes['off'].items()}
+        s.state['attributes'] = dict(attributes, off=off, labels=labels)
         try:
             s.save()
         except BaseException:

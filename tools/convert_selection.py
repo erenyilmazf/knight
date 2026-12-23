@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Move a full Knight session's three switches into format 2. Preview unless --write is given."""
+"""Move a full Knight session (format 1 or 2) to format 3. Preview unless --write is given."""
 import argparse
 import fcntl
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 
-def convert(state):
+def convert_v1(state):
     if state.get('format') != 1 or 'off' in state or state.get('memories'):
         raise ValueError('Expected a format 1 Knight log with independent entry switches')
     groups = state['groups']
@@ -29,6 +29,27 @@ def convert(state):
     result.pop('off_groups', None)
     result['groups'] = [{k: v for k, v in g.items() if k not in ('command_off', 'output_off')}
                         for g in groups]
+    return result
+
+
+def convert(state):
+    if state.get('format') == 1:
+        state = convert_v1(state)
+    if state.get('format') != 2 or 'attributes' in state:
+        raise ValueError('Expected a format 1 or 2 Knight session without attributes')
+    groups, off = state['groups'], state['off']
+    ids = {g['id'] for g in groups}
+    if len(ids) != len(groups) or any(type(n) is not int or n < 1 for n in ids):
+        raise ValueError('Expected unique positive group IDs')
+    for field in ('entry', 'command', 'output'):
+        if not isinstance(off[field], list) or any(type(n) is not int or n not in ids for n in off[field]):
+            raise ValueError(f'Invalid {field} switch list')
+    labels = {str(g['id']): g['label'] for g in groups if 'label' in g}
+    if not all(isinstance(text, str) for text in labels.values()):
+        raise ValueError('Expected text labels')
+    result = dict(state, format=3)
+    result['attributes'] = {'off': result.pop('off'), 'labels': labels}
+    result['groups'] = [{k: v for k, v in g.items() if k != 'label'} for g in groups]
     return result
 
 
@@ -65,9 +86,11 @@ def main():
         parser.error('Session is open. Close Knight first; nothing changed.')
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
-    missing = set(old.get('off_groups', [])) - set(new['off']['entry'])
+    attributes = new['attributes']
+    missing = set(old.get('off_groups', [])) - set(attributes['off']['entry'])
     print('Converted' if args.write else 'Preview only:', path)
-    print('OFF counts:', {key: len(value) for key, value in new['off'].items()})
+    print('OFF counts:', {key: len(value) for key, value in attributes['off'].items()})
+    print('Named entries:', len(attributes['labels']))
     if missing:
         print('Ignored IDs without a saved row:', sorted(missing))
 
