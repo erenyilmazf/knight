@@ -451,14 +451,23 @@ def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning
     view = []
     viewed_images = set(viewed_images)
     off_runs = off_group_runs(groups, off['entry'])
-    for group in groups:
+    before_user = False
+    for group in reversed(groups):
+        # A user message can arrive between Bash returning an image and its first model call.
+        if not before_user:
+            viewed_images.difference_update(group.get("new_image_call_ids", ()))
         run = off_runs.get(group['id'])
         if run is not None:
             items = off_group_items(run) if group['id'] == run[0] else []
             view.append(context_input_items(items, cache_mode))
             continue
         items = group_items(group, off)
-        for item in items:
+        for i in range(len(items) - 1, -1, -1):
+            item = items[i]
+            if item.get("role") == "user":
+                before_user = True
+            elif before_user and reasoning_context == "current_turn" and item.get("type") == "reasoning":
+                del items[i]
             if item.get("type") != "function_call_output":
                 continue
             output = item.get("output")
@@ -468,19 +477,11 @@ def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning
                 for index, part in enumerate(output):
                     if part.get("type") == "input_text" and "text" in part:
                         part["text"] = rounded_bash_result(part["text"])
-                    elif part.get("type") == "input_image" and item.get("call_id") in viewed_images:
+                    elif before_user and part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
                             "text": f"[Image already viewed; saved in group {group['id']}]."}
         view.append(context_input_items(items, cache_mode))
-    if reasoning_context == "current_turn":
-        # Hidden user messages are now developer markers, so they do not start a turn.
-        before_user = False
-        for row in reversed(view):
-            for i in range(len(row) - 1, -1, -1):
-                if row[i].get("role") == "user":
-                    before_user = True
-                elif before_user and row[i].get("type") == "reasoning":
-                    del row[i]
+    view.reverse()
     return view
 
 
@@ -2521,7 +2522,7 @@ class App:
             model=s.config["model"], effort=s.config["effort"],
             host=platform.node(), os=platform.system(), arch=platform.machine(),
             cwd=s.state["cwd"], session=str(s.path), timestamp=stamp or now(),
-        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. Images stay through Bash calls until a completed reply without a tool call; saved copies remain.", "developer")
+        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. After the first call with an image, Knight keeps sending it until the next user-role message. Saved copies remain.", "developer")
 
     @with_state_lock
     def body(self, mode="CHAT", remaining=1):
@@ -2760,10 +2761,10 @@ class App:
                 session.receive_wire()
                 body = self.body(mode, remaining)
                 input_groups = tuple(session.input_groups)
-                image_calls = [item["call_id"] for item in body["input"]
+                image_calls = {item["call_id"] for item in body["input"]
                                if item.get("type") == "function_call_output"
                                and isinstance(item.get("output"), list)
-                               and any(part.get("type") == "input_image" for part in item["output"])]
+                               and any(part.get("type") == "input_image" for part in item["output"])}
                 selection = context_selection(session.state)
                 # Messages arriving during token counting belong after this response.
                 response_position = len(session.state["groups"])
@@ -2821,8 +2822,12 @@ class App:
                 group["received_at"] = received_at
                 if complete:
                     group["items"].extend(output)
-                    if image_calls and not tools:
-                        session.state["viewed_images"] = sorted(set(session.state.get("viewed_images", [])) | set(image_calls))
+                    if image_calls:
+                        seen = set(session.state.get("viewed_images", []))
+                        new = image_calls - seen
+                        if new:
+                            group["new_image_call_ids"] = sorted(new)
+                            session.state["viewed_images"] = sorted(seen | new)
                 else:
                     group["partial_output"] = without_reasoning(output)
                     message = "[Previous response incomplete or failed; no commands executed. Partial output is saved in this group.]\n"
