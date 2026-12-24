@@ -42,6 +42,8 @@ VERSION = '0.2'
 API_ROOT = "https://api.openai.com/v1"
 DEFAULTS = {
     "input_shape": False,
+    "input_markers": True,
+    "input_switch_notices": True,
     "auto_push": False,
     "service_tier": "default",
     "model": "gpt-5.6-terra", "effort": "max", "reasoning_context": "current_turn",
@@ -203,10 +205,9 @@ def validate_settings(config):
             raise ValueError(f"Invalid {key}")
     if not 1 <= config["max_output_tokens"] <= 128000:
         raise ValueError("max_output_tokens must be between 1 and 128000")
-    if type(config["input_shape"]) is not bool:
-        raise ValueError("input_shape must be a boolean")
-    if type(config.get("auto_push", True)) is not bool:
-        raise ValueError("auto_push must be a boolean")
+    for key in ("input_shape", "input_markers", "input_switch_notices", "auto_push"):
+        if type(config.get(key, DEFAULTS[key])) is not bool:
+            raise ValueError(f"{key} must be a boolean")
     if not isinstance(config["model"], str) or not config["model"].strip():
         raise ValueError("Missing model name")
 
@@ -447,16 +448,20 @@ def rounded_bash_result(text):
     return text
 
 
-def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning_context="current_turn"):
+def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning_context="current_turn",
+                 input_markers=True):
     """Prepare one list of input items per saved group, in saved order."""
     view = []
     viewed_images = set(viewed_images)
-    off_runs = off_group_runs(groups, off['entry'])
+    off_runs = off_group_runs(groups, off['entry']) if input_markers else {}
     before_user = False
     for group in reversed(groups):
         # A user message can arrive between Bash returning an image and its first model call.
         if not before_user:
             viewed_images.difference_update(group.get("new_image_call_ids", ()))
+        if not input_markers and (group['id'] in off['entry'] or marker_rows(group)):
+            view.append([])
+            continue
         run = off_runs.get(group['id'])
         if run is not None:
             items = off_group_items(run) if group['id'] == run[0] else []
@@ -490,7 +495,8 @@ def selected_view(state):
     settings = state["settings"]
     off = off_by_field(state)
     return context_view(state["groups"], off, settings["cache_mode"],
-                        state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
+                        state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"),
+                        settings.get("input_markers", True))
 
 
 def message_parts(group, item):
@@ -2426,7 +2432,8 @@ class App:
         if sent_at:
             status.append(input_message(f"Knight last sent input to the model at {sent_at}.", "developer"))
         status += input_shape_items(state)
-        status += recent_switch_items(state)
+        if c["input_switch_notices"]:
+            status += recent_switch_items(state)
         status.append(self.control(mode, remaining, stamp))
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
