@@ -6,7 +6,6 @@
 Use --session NAME to open or create a session.
 Default session directory: ~/.local/share/knight/sessions (override with KNIGHT_HOME).
 The terminal needs Python 3.10+ and prompt_toolkit. The F6 editor uses PyQt6."""
-from __future__ import annotations
 
 import argparse
 import base64
@@ -172,11 +171,7 @@ IMAGE_REMOVED = "[Image removed]"
 
 
 def tool_text(output):
-    """Extract the result text without image data."""
-    if isinstance(output, list):
-        return "\n".join(part.get("text", "") for part in output
-                         if part.get("type") == "input_text" and part.get("text") != IMAGE_REMOVED)
-    return output
+    return output[0]["text"] if isinstance(output, list) else output
 
 
 def visible_text(item):
@@ -231,13 +226,17 @@ class API:
         self.key = os.environ.get("OPENAI_API_KEY", "")
         self.opener = urllib.request.build_opener(NoRedirect())
 
-    def open(self, endpoint, payload):
-        if not self.key:
-            if not sys.stdin.isatty():
-                raise APIError("Export OPENAI_API_KEY before using the API")
-            self.key = getpass.getpass("OpenAI API key (not saved): ").strip()
+    def require_key(self):
+        if self.key:
+            return
+        if not sys.stdin.isatty():
+            raise APIError("Export OPENAI_API_KEY before using the API")
+        self.key = getpass.getpass("OpenAI API key (not saved): ").strip()
         if not self.key:
             raise APIError("No API key supplied")
+
+    def open(self, endpoint, payload):
+        self.require_key()
         headers = {"Authorization": "Bearer " + self.key,
                    "Content-Type": "application/json", "User-Agent": "local-knight/" + VERSION}
         for env, name in (("OPENAI_ORG_ID", "OpenAI-Organization"),
@@ -292,16 +291,16 @@ class API:
 
 
 def context_input_items(items, cache_mode):
-    """Apply cache settings to a copy, not to saved items."""
-    result = without_cache_markers(items)
-    if cache_mode == "explicit":
-        for item in result:
-            content = item.get("content")
-            if isinstance(content, list):
-                for part in content:
-                    if isinstance(part, dict) and part.get("type") == "input_text":
-                        part["prompt_cache_breakpoint"] = {"mode": "explicit"}
-    return result
+    if cache_mode != "explicit":
+        return items
+    for item in items:
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "input_text":
+                part["prompt_cache_breakpoint"] = {"mode": "explicit"}
+    return items
 
 
 def without_reasoning(value):
@@ -343,23 +342,26 @@ def off_by_field(state):
 
 
 def context_off_ids(state):
-    off = set(state['attributes']['off']['entry'])
-    return {g['id'] for g in state['groups'] if g['id'] in off}
+    saved = {group['id'] for group in state['groups']}
+    return saved.intersection(state['attributes']['off']['entry'])
 
 
 def context_selection(state):
     """Keep IDs and switch counts for the next comparison, not message text."""
-    entries = [g['id'] for g in state['groups'] if deletion_text(g) is None]
-    markers = [g['id'] for g in state['groups'] if deletion_text(g) is not None]
+    entries, markers = [], []
+    for group in state['groups']:
+        target = entries if marker_rows(group) is None else markers
+        target.append(group['id'])
     return {'entries': entries, 'markers': markers, 'off': sorted(context_off_ids(state)),
             'activity': dict(state.get('context_activity', {}))}
 
 
-def context_difference(state):
+def context_difference(state, current=None):
     previous = state.get('previous_context')
     if previous is None:
         return None
-    current = context_selection(state)
+    if current is None:
+        current = context_selection(state)
     old_entries, entries = set(previous['entries']), set(current['entries'])
     old_markers, markers = set(previous['markers']), set(current['markers'])
     shared = (old_entries & entries) | (old_markers & markers)
@@ -398,16 +400,16 @@ def recent_switch_items(state):
     off = context_off_ids(state)
     restored = set(changes.get('on', [])) - off
     notices = []
+    entries, markers = [], []
     if restored:
-        entries, markers = [], []
         for group in state['groups']:
             if group['id'] in restored:
-                ids = markers if deletion_text(group) is not None else entries
-                ids.append(group['id'])
-        for label, ids in (('Memory', entries), ('Deletion marker', markers)):
-            if ids:
-                word = 'group' if len(ids) == 1 else 'groups'
-                notices.append(input_message(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]", 'developer'))
+                target = markers if marker_rows(group) else entries
+                target.append(group['id'])
+    for label, ids in [('Memory', entries), ('Deletion marker', markers)]:
+        if ids:
+            word = 'group' if len(ids) == 1 else 'groups'
+            notices.append(input_message(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]", 'developer'))
     hidden = set(changes.get('off', [])) & off
     if hidden:
         word = 'entry' if len(hidden) == 1 else 'entries'
@@ -417,16 +419,15 @@ def recent_switch_items(state):
 
 def off_group_runs(groups, off_groups=()):
     off = set(off_groups)
-    runs, run = [], []
+    runs, run = {}, []
     for group in groups:
-        if group['id'] in off:
-            run.append(group['id'])
-        elif run:
-            runs.append(run)
+        n = group['id']
+        if n in off:
+            run.append(n)
+            runs[n] = run
+        else:
             run = []
-    if run:
-        runs.append(run)
-    return {number: run for run in runs for number in run}
+    return runs
 
 
 def off_group_items(ids):
@@ -485,11 +486,9 @@ def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning
     return view
 
 
-def selected_view(state, excluded=None):
+def selected_view(state):
     settings = state["settings"]
     off = off_by_field(state)
-    if excluded is not None:
-        off['entry'] = set(excluded)
     return context_view(state["groups"], off, settings["cache_mode"],
                         state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"))
 
@@ -542,23 +541,32 @@ def tool_value(item):
     return str(value), None, {}
 
 
+def tool_sizes(group, switchable_only=False):
+    fields = {}
+    for item in group['items']:
+        kind = item.get('type')
+        if kind not in ('function_call', 'function_call_output'):
+            continue
+        text, path, _ = tool_value(item)
+        if path or not switchable_only:
+            field = 'Command' if kind == 'function_call' else 'Output'
+            fields[field] = fields.get(field, 0) + len(text.encode('utf-8'))
+    return fields
+
+
 def entry_measure(group, off):
     """Count UTF-8 text bytes with field switches applied, even for OFF entries."""
-    total = len((deletion_text(group) or "").encode("utf-8"))
-    error = group.get("error") or ""
-    fields = {}
-    for item in group["items"]:
-        kind = item.get("type")
-        if kind == "message":
-            for text, _, _ in message_parts(group, item):
-                if text is not None:
-                    total += len(text.encode("utf-8"))
-                    if error and error in text:
-                        error = ""
-        elif kind in ("function_call", "function_call_output"):
-            field = "Command" if kind == "function_call" else "Output"
-            text, _, _ = tool_value(item)
-            fields[field] = fields.get(field, 0) + len(text.encode("utf-8"))
+    fields = tool_sizes(group)
+    total = len((deletion_text(group) or '').encode('utf-8'))
+    error = group.get('error') or ''
+    for item in group['items']:
+        if item.get('type') != 'message':
+            continue
+        for text, _, _ in message_parts(group, item):
+            if text is not None:
+                total += len(text.encode('utf-8'))
+                if error and error in text:
+                    error = ''
     total += len(error.encode("utf-8"))
     command_off = group["id"] in off["command"]
     output_off = group["id"] in off["output"]
@@ -672,13 +680,16 @@ def compact_group_ids(ids):
 
 
 def marker_rows(group):
-    rows = (group.get("gap_rows") if group.get("kind") == "gap"
-            else group.get("deletion_rows"))
-    if (not isinstance(rows, list) or not rows or
-            any(not isinstance(row, dict) or not isinstance(row.get("ids"), list)
-                or not row["ids"] or any(type(n) is not int or n < 1 for n in row["ids"])
-                for row in rows)):
+    key = 'gap_rows' if group.get('kind') == 'gap' else 'deletion_rows'
+    rows = group.get(key)
+    if not isinstance(rows, list) or not rows:
         return None
+    for row in rows:
+        ids = row.get('ids') if isinstance(row, dict) else None
+        if not isinstance(ids, list) or not ids:
+            return None
+        if any(type(n) is not int or n < 1 for n in ids):
+            return None
     return rows
 
 
@@ -728,7 +739,7 @@ def group_items(group, off):
         if group["id"] in off[field.lower()]:
             for path in switchable_paths(group, field):
                 group = replace_path_text(group, path, f"[{field} off]")
-    items = copy.deepcopy(group["items"])
+    items = without_cache_markers(group["items"])
     if group.get("error") and not any(group["error"] in visible_text(item) for item in items):
         items.append(input_message("Recorded error:\n" + group["error"]))
     if group.get("kind") == "request" and group.get("received_at"):
@@ -1165,20 +1176,26 @@ def context_sections(group, with_targets=False):
     return sections if with_targets else [row[:3] for row in sections]
 
 
-def context_reading_preview(group, sections):
+def context_reading_preview(sections):
     def first(text):
         lines = [s.strip() for s in text.splitlines() if s.strip()]
         lines = [s for s in lines if not s.startswith(("[Human message ", "[Reference loaded "))]
         return " ".join(lines)[:150]
-    for title, text, folded in sections:
+    for title, text, folded, _ in sections:
         if text and not folded and title not in {"Response received", "Human edits"}:
             return first(text)
-    for title, text, folded in sections:
+    for title, text, _, _ in sections:
         if title.startswith("Command"):
-            lines = [s.strip() for s in text.splitlines() if s.strip() and
-                     not s.strip().startswith(("set -", "cd ", "export ", "#"))]
+            lines = []
+            for line in text.splitlines():
+                line = line.strip()
+                if line and not line.startswith(("set -", "cd ", "export ", "#")):
+                    lines.append(line)
             return "$ " + " ".join(lines)[:145]
-    return first(next((text for _, text, _ in sections if text), "[no readable text]"))
+    for _, text, _, _ in sections:
+        if text:
+            return first(text)
+    return "[no readable text]"
 
 
 def context_call_number(group):
@@ -1186,7 +1203,7 @@ def context_call_number(group):
     return str(call) if group.get("kind") == "request" and type(call) is int and call > 0 else ""
 
 
-def context_shape_rows(state, width=64, logarithmic=False):
+def context_shape_rows(state, width=64):
     """Wrap the shape without splitting a group marker across lines."""
     if not isinstance(width, int) or width < 1:
         raise ValueError("Shape width must be a positive integer")
@@ -1197,7 +1214,7 @@ def context_shape_rows(state, width=64, logarithmic=False):
         removed = marker_rows(group)
         if removed is not None or group.get('kind') in {'gap', 'deletion'}:
             count = len({n for record in removed for n in record['ids']}) if removed else None
-            token = ('[' + ('.' * len(str(count)) if count else '?') + ']') if logarithmic else '.'
+            token = '[' + ('.' * len(str(count)) if count else '?') + ']'
         else:
             active = group['id'] not in off
             token = '|' if active else '-'
@@ -1213,7 +1230,6 @@ def input_shape_items(state):
     """Describe the current selection without reading message text."""
     if not state.get("settings", {}).get("input_shape", False):
         return []
-    rows = context_shape_rows(state, logarithmic=True)
     selection = context_selection(state)
     off = set(selection['off'])
     call = state['calls'] + 1
@@ -1223,7 +1239,7 @@ def input_shape_items(state):
         f"Saved entries ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} | "
         f"Deletion markers ON: {len(set(selection['markers']) - off)}/{len(selection['markers'])}",
     ]
-    difference = context_difference(state)
+    difference = context_difference(state, selection)
     if difference is not None:
         lines += [
             "Changes in which saved context entries Knight included in the model input, "
@@ -1242,76 +1258,34 @@ def input_shape_items(state):
     elif edits:
         lines.append(f"First edit in this period: {activity['first']} | Last edit: {activity['latest']}")
     lines.append(f"Whole-entry edits recorded in this session: {activity.get('actions', 0)}")
-    lines += [
+    lines.append(context_shape(state))
+    return [input_message('\n'.join(lines), "developer")]
+
+
+def context_shape(state, width=64):
+    return shape_display(context_shape_rows(state, width))
+
+
+def shape_display(rows):
+    lines = [
         "Saved entries, oldest first. Read across, then down. Row labels: first..last group IDs.",
         "| ON   - OFF   [.] 1–9 deleted IDs   [..] 10–99   [...] 100–999 …   [?] unknown count",
     ]
     for row in rows:
-        lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  " + ''.join(token for _, token in row))
+        marks = ''.join(token for _, token in row)
+        lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  {marks}")
     if not rows:
         lines.append("(no saved entries)")
-    return [input_message('\n'.join(lines), "developer")]
+    return '\n'.join(lines)
 
 
-def history_sizes(state, view):
-    def size(rows):
-        return len(payload_bytes([item for row in rows for item in row]))
-    current = size(view)
-    if not state['attributes']['off']['entry']:
-        return current, current
-    return current, size(selected_view(state, []))
-
-
-def context_shape(state, width=64, mode='Entries'):
-    text, _, _ = shape_display(state, width, mode)
-    return text
-
-
-def shape_display(state, width=64, mode='Entries', sizes=None):
-    if mode not in {'Entries', 'Deleted span', 'Shape only'}:
-        raise ValueError('Unknown shape view')
-    rows = context_shape_rows(state, width, logarithmic=mode != 'Entries')
-    graphics = [''.join(token for _, token in row) for row in rows]
-    groups = state.get('groups', [])
-    marks = [token for row in rows for _, token in row]
-    on, hidden = marks.count('|'), marks.count('-')
-    removed = len(marks) - on - hidden
-    retained = on + hidden
-    percent = lambda n: f"{100*n/retained:.1f}%" if retained else "n/a"
-    summary = (f"ON {on:,}/{retained:,} ({percent(on)}) | OFF {hidden:,}/{retained:,} ({percent(hidden)})"
-               f" | deletion markers: {removed:,}")
-    if mode == 'Shape only':
-        return '\n'.join(graphics), rows, summary
-    if sizes is None:
-        sizes = history_sizes(state, selected_view(state))
-    current, all_on = sizes
-    last = next((g['time'] for g in reversed(groups) if g.get('time')), 'unknown')
-    lines = [
-        f"Session {state.get('id', '?')} | API calls: {state.get('calls', 0):,}",
-        f"Session created: {state.get('created_at', 'unknown')}",
-        f"Last group time: {last}",
-        f"Retained entries: {summary}",
-        f"history JSON: selected {current:,} / all retained ON {all_on:,} UTF-8 bytes ({100*current/all_on:.1f}%)",
-        "Messages, past commands/results and notices only; not the full request, disk size or tokens.",
-        "OLDER -> NEWER, left to right then down; width is groups/log deleted count, not bytes or time."
-        if mode != 'Entries' else "OLDER -> NEWER, left to right then down; one mark per saved entry, not bytes or time.",
-        "| ON   - OFF   [.] 1–9   [..] 10–99   [...] 100–999 … deleted IDs; [?] unknown; one bracket pair = one deletion marker"
-        if mode != 'Entries' else "| ON   - OFF   . deletion marker (may cover many deleted entries)",
-    ]
-    for row, graphic in zip(rows, graphics):
-        lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  " + graphic)
-    if not groups:
-        lines.append('(no saved entries)')
-    return '\n'.join(lines), rows, summary
-
-
-def make_context_window(owner, read_only=False):
+def make_context_window(owner):
     import html
-    from PyQt6.QtCore import Qt, QTimer, QEventLoop, QSaveFile, QIODevice
+    from PyQt6.QtCore import Qt, QTimer, QEventLoop, QSignalBlocker, QSaveFile, QIODevice
     from PyQt6.QtGui import QKeySequence, QShortcut, QColor, QBrush, QPalette, QTextCursor
     from PyQt6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QHBoxLayout, QGridLayout,
         QLabel, QLineEdit, QComboBox, QSplitter, QTreeWidget, QTreeWidgetItem,
-        QTextBrowser, QPushButton, QAbstractItemView, QMessageBox, QPlainTextEdit, QDialogButtonBox, QInputDialog,
+        QTextBrowser, QPushButton, QAbstractItemView, QMessageBox, QPlainTextEdit, QInputDialog,
         QStyledItemDelegate, QStyleOptionViewItem, QStyle, QFileDialog, QWidget, QTextEdit)
 
     class ShapeView(QPlainTextEdit):
@@ -1403,7 +1377,7 @@ def make_context_window(owner, read_only=False):
                                              >= QApplication.startDragDistance())
                 self.cancel_check_drag()
                 # Drag in saved order, regardless of how the list is sorted or filtered.
-                order = list(dict.fromkeys(self.targets.values()))
+                order = list(self.window.groups)
                 if anchor in order and ident in order:
                     if anchor == ident and not moved:
                         self.window.set_checks([ident], ident not in self.window.checked)
@@ -1449,7 +1423,7 @@ def make_context_window(owner, read_only=False):
             row = self.window.rows[n]
             value = row['content_bytes']
             sizes = row['field_bytes']
-            if not sizes and (value <= 0 or deletion_text(self.window.groups[n])):
+            if not sizes and (value <= 0 or marker_rows(self.window.groups[n])):
                 return super().paint(painter, option, index)
             opt = QStyleOptionViewItem(option)
             self.initStyleOption(opt, index)
@@ -1492,16 +1466,15 @@ def make_context_window(owner, read_only=False):
     class ContextWindow(QDialog):
         def __init__(self):
             super().__init__()
-            self.owner, self.read_only = owner, read_only
+            self.owner = owner
             self.ident = owner.session.state['id']
             self.checked = set()
             previous = getattr(owner, '_context_place', {})
             self.shape_height = previous.get('shape_height', 200)
             self.expanded = {n: set(parts) for n, parts in previous.get('expanded', {}).items()}
-            self.changed = self._updating = self._deleting = False
-            self.last_error = None
+            self.changed = self._changing = False
             self.name = owner.session.path.name
-            self.setWindowTitle(f"{self.name} · context" + (" · READ-ONLY PREVIEW" if read_only else ""))
+            self.setWindowTitle(f"{self.name} · context")
             screen = QApplication.primaryScreen().availableGeometry()
             self.resize(min(1400, int(screen.width()*.94)), min(880, int(screen.height()*.9)))
             layout = QVBoxLayout(self)
@@ -1510,12 +1483,7 @@ def make_context_window(owner, read_only=False):
             self.shape_toggle.setChecked(previous.get('shape_open', True))
             self.shape_summary = QLabel(); self.shape_summary.setWordWrap(True)
             shape_bar.addWidget(self.shape_toggle); shape_bar.addWidget(self.shape_summary, 1)
-            self.shape_mode = QComboBox(); self.shape_mode.addItems(['Entries', 'Deleted span', 'Shape only'])
-            self.shape_mode.setCurrentText(previous.get('shape_mode', 'Entries'))
-            self.shape_mode.setToolTip('Entries: one mark per saved group. Deleted span and Shape only: deletion-marker width uses the number of digits in the distinct removed-ID count. [?] means unknown. Width is not bytes or time.')
-            shape_bar.addWidget(self.shape_mode)
             self.save_shape_button = QPushButton('Save text…')
-            self.save_shape_button.setToolTip('Save exactly the displayed shape as UTF-8: headings and IDs in Entries/Deleted span, graphical rows in Shape only.')
             self.save_shape_button.clicked.connect(self.save_shape_text)
             shape_bar.addWidget(self.save_shape_button)
             layout.addLayout(shape_bar)
@@ -1523,7 +1491,8 @@ def make_context_window(owner, read_only=False):
             self.shape_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
             self.shape_view.setStyleSheet("font-family: monospace;")
             self.shape_view.setMinimumHeight(48)
-            self.shape_view.setToolTip("Ctrl+left-drag between markers adds the inclusive saved-order range to the existing checks, in either direction and across rows. Ctrl+left-click toggles one entry; a whole bracketed marker is one entry. Checked markers are tinted and underlined, with matching tinted list rows; the current entry keeps its solid highlight. Checking never switches memory or deletes. Ordinary click/drag and Ctrl+A/C still select and copy text. Double-click a marker to open its saved entry and details; filters hiding it are cleared. Headings, IDs and whitespace are not entries. Width measures groups/log deleted count, not bytes or time.")
+            self.shape_view.setToolTip("Ctrl+click toggles a check. Ctrl+drag checks a range in saved order. "
+                                       "Double-click opens an entry. Drag normally to copy text.")
             self.vertical_splitter = QSplitter(Qt.Orientation.Vertical)
             self.vertical_splitter.setChildrenCollapsible(False); self.vertical_splitter.setHandleWidth(7)
             self.vertical_splitter.addWidget(self.shape_view)
@@ -1542,9 +1511,6 @@ def make_context_window(owner, read_only=False):
             self.order.setCurrentText("Newest first")
             self.order.setToolTip("Largest first: ON rows first, then OFF, each largest to smallest. Combined orders add time and size ranks equally. OFF sizes show content if restored.")
             bar.addWidget(self.order)
-            self.add_text_button = QPushButton("Add text…")
-            self.add_text_button.clicked.connect(self.add_text)
-            bar.addWidget(self.add_text_button)
             refresh = QPushButton("Refresh"); refresh.clicked.connect(lambda: self.reload())
             bar.addWidget(refresh); lower_layout.addLayout(bar)
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
@@ -1618,7 +1584,7 @@ def make_context_window(owner, read_only=False):
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
             self.footer = QLabel(); self.footer.setWordWrap(True)
-            self.delete_button = QPushButton("Delete checked"); self.delete_button.clicked.connect(lambda: self.delete_checked())
+            self.delete_button = QPushButton("Delete checked"); self.delete_button.clicked.connect(self.delete_checked)
             bottom.addWidget(self.delete_button)
             close = QPushButton("Close"); close.clicked.connect(self.close); bottom.addWidget(close)
             layout.addLayout(bottom)
@@ -1641,22 +1607,6 @@ def make_context_window(owner, read_only=False):
             self.shape_toggle.toggled.connect(self.toggle_shape)
             self.toggle_shape(self.shape_toggle.isChecked())
             self.reload()
-            self.shape_mode.currentIndexChanged.connect(self.render_shape)
-
-        def add_text(self):
-            if self.read_only or self._deleting or getattr(self.owner, 'busy', False):
-                return
-            dialog = QInputDialog(self)
-            dialog.setWindowTitle("Add text")
-            dialog.setLabelText("Paste or type a message:")
-            dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
-            dialog.setOkButtonText("Add")
-            dialog.resize(800, 500)
-            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.textValue().strip():
-                self.owner.say(dialog.textValue())
-                self.changed = True
-                self.reload()
-            dialog.deleteLater()
 
         def jump_to_id(self):
             value = self.search.text().strip()
@@ -1713,23 +1663,19 @@ def make_context_window(owner, read_only=False):
 
         def render_shape(self):
             self.shape_view.cancel_check_drag()
-            mode = self.shape_mode.currentText()
-            text, rows, summary = shape_display(self.shape_snapshot, mode=mode, sizes=self.shape_sizes)
+            rows = context_shape_rows(self.shape_snapshot)
             scroll = self.shape_view.verticalScrollBar().value()
-            self.shape_view.setPlainText(text)
-            self.shape_summary.setText(summary)
-            # Start at the bottom so headings do not affect the marker positions.
+            self.shape_view.setPlainText(shape_display(rows))
+            enabled = sum(row['context_active'] for row in self.rows.values())
+            self.shape_summary.setText(f"ON: {enabled:,}/{len(self.rows):,} including deletion markers")
             targets = {}
             block = self.shape_view.document().lastBlock()
             for row in reversed(rows):
-                prefix = '' if mode == 'Shape only' else f"{row[0][0]:>6}..{row[-1][0]:<6}  "
-                if not block.isValid() or block.text() != prefix + ''.join(token for _, token in row):
-                    targets = {}; break
-                position = block.position() + len(prefix)
-                for ident, token in row:
-                    for _ in token:
-                        targets[position] = ident
-                        position += 1
+                end = block.position() + block.length() - 1
+                for ident, token in reversed(row):
+                    for pos in range(end - len(token), end):
+                        targets[pos] = ident
+                    end -= len(token)
                 block = block.previous()
             self.shape_view.targets = targets
             self.shape_view.verticalScrollBar().setValue(scroll)
@@ -1769,9 +1715,9 @@ def make_context_window(owner, read_only=False):
             self.update_controls()
 
         def update_controls(self):
-            allowed = not self.read_only and not self._deleting and not getattr(self.owner, 'busy', False)
+            allowed = not self._changing and not self.owner.busy
             ready = allowed and bool(self.checked)
-            for button in (self.add_text_button, *self.digit_buttons):
+            for button in self.digit_buttons:
                 button.setEnabled(allowed)
             self.name_button.setEnabled(ready)
             self.delete_button.setEnabled(ready)
@@ -1785,12 +1731,11 @@ def make_context_window(owner, read_only=False):
 
         def switch_checked(self, choice):
             ids = set(self.checked)
-            expected = {n: self.fingerprints[n] for n in ids}
             if choice is None:
                 edit = partial(self.owner.set_context_active, ids, self.draft.copy())
             else:
                 edit = partial(self.owner.set_tool_fields, ids, choice)
-            count = self.change_context(ids, partial(edit, expected=expected, expected_attributes=self.shape_snapshot['attributes']))
+            count = self.change_context(ids, edit)
             if count is not False:
                 self.draft.clear()
                 self.update_footer()
@@ -1801,41 +1746,38 @@ def make_context_window(owner, read_only=False):
             name, ok = QInputDialog.getText(self, "Name checked entries", "Name (leave blank to clear):",
                                             text=names.pop() if len(names) == 1 else '')
             if ok:
-                expected = {n: self.fingerprints[n] for n in self.checked}
-                self.change_context(self.checked, partial(self.owner.name_entries, self.checked, name,
-                                    expected=expected, expected_attributes=self.shape_snapshot['attributes']))
+                self.change_context(self.checked, partial(self.owner.name_entries, self.checked, name))
 
-        def change_context(self, ids, action):
-            if self.read_only or self._deleting or not ids or getattr(self.owner, 'busy', False):
+        def change_context(self, ids, action, deleting=False):
+            if self._changing or not ids:
                 return False
-            self._deleting = True
             focus = self.focusWidget()
+            self._changing = True
             self.setEnabled(False)
             previous = self.owner.session.state
+            message = ''
             try:
                 if previous['id'] != self.ident:
                     raise ValueError('Session changed; reopen this view.')
+                expected = {n: self.fingerprints[n] for n in ids}
                 QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-                changed = action()
-                self.last_error = None
-                if changed:
-                    self.changed = True
-                    self.reload()
-                return changed
+                return action(expected=expected, expected_attributes=self.shape_snapshot['attributes'])
             except (Exception, KeyboardInterrupt) as error:
-                if self.owner.session.state is not previous:
-                    self.changed = True
-                    self.reload()
-                self.last_error = str(error) or 'Context change interrupted.'
-                self.footer.setText(self.last_error)
+                message = str(error) or 'Context change interrupted.'
                 return False
             finally:
-                self._deleting = False
+                self._changing = False
                 self.setEnabled(True)
+                if self.owner.session.state is not previous:
+                    self.changed = True
+                    if deleting:
+                        self.checked.clear()  # A marker can reuse the deleted ID.
+                    self.reload()
                 self.update_controls()
+                if message:
+                    self.footer.setText(message)
                 if focus is not None:
                     focus.setFocus()
-
 
         def reload(self):
             current = self.tree.currentItem()
@@ -1846,9 +1788,7 @@ def make_context_window(owner, read_only=False):
                 snapshot = copy.deepcopy(self.owner.session.state)
             groups = snapshot['groups']
             self.shape_snapshot = snapshot
-            view = selected_view(snapshot)
-            self.rows = context_sizes(snapshot, view)
-            self.shape_sizes = history_sizes(snapshot, view)
+            self.rows = context_sizes(snapshot, selected_view(snapshot))
             self.last_switch = {}
             for edit in snapshot.get('switch_edits', []):
                 for direction in ('on', 'off'):
@@ -1857,19 +1797,17 @@ def make_context_window(owner, read_only=False):
             self.render_shape()
             self.groups = {g['id']: g for g in groups}
             self.fingerprints = {g['id']: payload_bytes(g) for g in groups}
-            self.positions = {g['id']: i for i, g in enumerate(groups)}
             self.item_delegate.maximum = max((r['content_bytes'] for r in self.rows.values()), default=0)
-            self.parts, self.targets = {}, {}
+            self.parts = {}
+            self.terms = {}
             largest_field = 1
             for n, group in self.groups.items():
                 sizes = self.rows[n]['field_bytes']
-                sections = context_sections(group, with_targets=True)
-                self.parts[n] = [row[:3] for row in sections]
-                self.targets[n] = [row[3] for row in sections]
+                self.parts[n] = context_sections(group, with_targets=True)
+                text = "\n".join(part[1] for part in self.parts[n])
+                self.terms[n] = (self.rows[n]['label'] + "\n" + text).casefold()
                 largest_field = max(largest_field, max(sizes.values(), default=0))
             self.item_delegate.field_scale = math.log2(1 + largest_field / 128)
-            self.terms = {n: (self.rows[n]['label'] + "\n" + "\n".join(t for _, t, _ in parts)).casefold()
-                          for n, parts in self.parts.items()}
             self.checked.intersection_update(self.groups)
             self.populate(anchor, scroll)
             if anchor is not None and getattr(self, "current_id", None) == anchor:
@@ -1877,23 +1815,25 @@ def make_context_window(owner, read_only=False):
 
         def populate(self, anchor=None, scroll=None):
             current = self.tree.currentItem()
-            highlighted = {i.data(0, Qt.ItemDataRole.UserRole) for i in self.tree.selectedItems()} if self.tree.topLevelItemCount() else None
+            highlighted = {item.data(0, Qt.ItemDataRole.UserRole) for item in self.tree.selectedItems()}
+            first_load = not self.tree.topLevelItemCount()
             if anchor is None and current:
                 anchor = current.data(0, Qt.ItemDataRole.UserRole)
             if scroll is None:
                 scroll = self.tree.verticalScrollBar().value()
             ids = list(self.groups)
-            order = self.order.currentIndex()
-            if order in (1, 4):
+            order = self.order.currentText()
+            if order in ("Newest first", "Newer + larger"):
                 ids.reverse()
-            if order == 2:
-                ids.sort(key=lambda n: (not self.rows[n]['context_active'], -self.rows[n]['content_bytes']))
-            elif order in (3, 4):
+            if order == "Largest first":
+                ids.sort(key=lambda n: self.rows[n]['content_bytes'], reverse=True)
+                ids.sort(key=lambda n: self.rows[n]['context_active'], reverse=True)
+            elif order in ("Newer + larger", "Older + larger"):
                 time_rank = {n: rank for rank, n in enumerate(ids)}
-                size_rank = {n: rank for rank, n in enumerate(sorted(
-                    ids, key=lambda n: self.rows[n]['content_bytes'], reverse=True))}
-                ids.sort(key=lambda n: (time_rank[n] + size_rank[n], size_rank[n]))
-            self._updating = True; self.tree.blockSignals(True)
+                ids.sort(key=lambda n: self.rows[n]['content_bytes'], reverse=True)
+                size_rank = {n: rank for rank, n in enumerate(ids)}
+                ids.sort(key=lambda n: time_rank[n] + size_rank[n])
+            self.tree.blockSignals(True)
             self.tree.clear(); self.nodes = {}
             names = {"request": "Run", "human": "Human", "human-file": "Human", "peer": "Wire", "reference": "Loaded text", "gap": "Gap", "deletion": "Receipt"}
             label_counts = {}
@@ -1905,7 +1845,7 @@ def make_context_window(owner, read_only=False):
             for n in ids:
                 g, r = self.groups[n], self.rows[n]
                 kind = names.get(g['kind'], g['kind'])
-                preview = context_reading_preview(g, self.parts[n])
+                preview = context_reading_preview(self.parts[n])
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
                     if r[field]:
                         preview = badge + ' ' + preview
@@ -1924,11 +1864,11 @@ def make_context_window(owner, read_only=False):
                     for column in range(7):
                         item.setForeground(column, QColor('#888888'))
                 self.tree.addTopLevelItem(item); self.nodes[n] = item
-            self.tree.blockSignals(False); self._updating = False
+            self.tree.blockSignals(False)
             if anchor in self.nodes:
                 self.tree.setCurrentItem(self.nodes[anchor])
             self.apply_filter()
-            if highlighted is not None:
+            if not first_load:
                 for n, item in self.nodes.items():
                     item.setSelected(n in highlighted)
             self.tree.verticalScrollBar().setValue(scroll)
@@ -1959,8 +1899,6 @@ def make_context_window(owner, read_only=False):
             self.update_footer()
 
         def show_entry(self, item):
-            if self._updating:
-                return
             if item is None:
                 self.current_id = None
                 self.reader_key = None
@@ -1978,8 +1916,12 @@ def make_context_window(owner, read_only=False):
             g, r = self.groups[n], self.rows[n]
             esc = lambda t: html.escape(str(t).encode('utf-8', 'replace').decode('utf-8'))
             query = self.search.text().strip().casefold()
-            expanded = self.expanded.setdefault(n, {self.targets[n][i] or i for i, (_, text, folded) in enumerate(self.parts[n])
-                                                       if text and folded})
+            if n not in self.expanded:
+                self.expanded[n] = set()
+                for i, (_, text, folded, path) in enumerate(self.parts[n]):
+                    if text and folded:
+                        self.expanded[n].add(path or i)
+            expanded = self.expanded[n]
             chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre{white-space:pre-wrap;font-family:monospace;} .body{white-space:pre-wrap;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
             call = context_call_number(g)
             heading = f"Group {n}" + (f" · API {call}" if call else "")
@@ -1995,9 +1937,8 @@ def make_context_window(owner, read_only=False):
             if r['label']:
                 heading += " · " + r['label']
             chunks.append(f"<p>{esc(heading)}</p>")
-            for index, (title, text, folded) in enumerate(self.parts[n]):
-                path = self.targets[n][index]
-                editable = path is not None and not self.read_only
+            for index, (title, text, folded, path) in enumerate(self.parts[n]):
+                editable = path is not None
                 image = path is not None and path[-1] == 'image_url'
                 action = 'Remove image' if image else 'Edit'
                 edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
@@ -2006,7 +1947,7 @@ def make_context_window(owner, read_only=False):
                     title = 'Text OFF in input · ' + title
                 if not text and (not editable or image):
                     chunks.append(f"<p><i>{esc(title)}</i>{edit_link}</p>"); continue
-                opened = not folded or (self.targets[n][index] or index) in expanded or (bool(query) and query in text.casefold())
+                opened = not folded or (path or index) in expanded or (query and query in text.casefold())
                 if folded:
                     chunks.append(f'<h3><a href="part:{index}">{"▾" if opened else "▸"} {esc(title)}</a>{edit_link}</h3>')
                 else:
@@ -2059,44 +2000,33 @@ def make_context_window(owner, read_only=False):
             self.reader.setExtraSelections(marks)
 
         def edit_section(self, index):
-            if self.read_only or self._deleting or getattr(self.owner, 'busy', False):
+            n = self.current_id
+            if n not in self.parts or not 0 <= index < len(self.parts[n]):
                 return False
-            n = getattr(self, 'current_id', None)
-            if n not in self.targets or not 0 <= index < len(self.targets[n]):
-                return False
-            path = self.targets[n][index]
+            title, _, _, path = self.parts[n][index]
             if path is None:
                 return False
             if path[-1] == 'image_url':
                 answer = QMessageBox.question(self, "Remove image", f"Remove this stored image from group {n}?\n"
                     "The entry, result text and original file stay. A local Git checkpoint is required.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
-                return answer == QMessageBox.StandardButton.Yes and self.save_edit(index, None)
-            text = editable_text(self.groups[n], path)
-            dialog = QDialog(self); dialog.setWindowTitle(f"Edit group {n} · {self.parts[n][index][0]}")
-            dialog.resize(min(1000, self.width()), min(700, self.height()))
-            layout = QVBoxLayout(dialog)
-            layout.addWidget(QLabel("Edit saved history. No command is executed. Original remains in Git."))
-            editor = QPlainTextEdit(); editor.setPlainText(text); layout.addWidget(editor, 1)
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
-            buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject)
-            layout.addWidget(buttons)
-            try:
-                if dialog.exec() != QDialog.DialogCode.Accepted:
+                if answer != QMessageBox.StandardButton.Yes:
                     return False
-                return self.save_edit(index, editor.toPlainText())
-            finally:
+                text = None
+            else:
+                dialog = QInputDialog(self)
+                dialog.setWindowTitle(f"Edit group {n} · {title}")
+                dialog.setLabelText("Edit saved text. No command runs. The original remains in Git.")
+                dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+                dialog.setTextValue(editable_text(self.groups[n], path))
+                dialog.setOkButtonText("Save")
+                dialog.resize(min(1000, self.width()), min(700, self.height()))
+                accepted = dialog.exec()
+                text = dialog.textValue()
                 dialog.deleteLater()
-
-        def save_edit(self, index, text):
-            n = getattr(self, 'current_id', None)
-            if n not in self.targets or not 0 <= index < len(self.targets[n]):
-                return False
-            path = self.targets[n][index]
-            if path is None:
-                return False
-            return self.change_context([n], lambda: self.owner.edit_context(
-                n, path, text, expected=self.fingerprints[n], expected_attributes=self.shape_snapshot['attributes']))
+                if not accepted:
+                    return False
+            return self.change_context([n], partial(self.owner.edit_context, n, path, text))
 
         def toggle_section(self, url):
             value = url.toString()
@@ -2108,7 +2038,7 @@ def make_context_window(owner, read_only=False):
             if n not in self.parts or not 0 <= index < len(self.parts[n]):
                 return
             opened = self.expanded.setdefault(n, set())
-            key = self.targets[n][index] or index
+            key = self.parts[n][index][3] or index
             if key in opened: opened.remove(key)
             else: opened.add(key)
             scroll = self.reader.verticalScrollBar().value()
@@ -2116,7 +2046,7 @@ def make_context_window(owner, read_only=False):
             self.reader.verticalScrollBar().setValue(scroll)
 
         def check_changed(self, item, column):
-            if self._updating or column != 0:
+            if column != 0:
                 return
             n = item.data(0, Qt.ItemDataRole.UserRole)
             if item.checkState(0) == Qt.CheckState.Checked: self.checked.add(n)
@@ -2127,12 +2057,9 @@ def make_context_window(owner, read_only=False):
             ids = set(ids) & self.nodes.keys()
             if checked: self.checked.update(ids)
             else: self.checked.difference_update(ids)
-            self._updating = True
-            try:
+            with QSignalBlocker(self.tree):
                 for n in ids:
                     self.nodes[n].setCheckState(0, Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-            finally:
-                self._updating = False
             self.update_footer()
 
         def mark_selected(self, checked):
@@ -2166,57 +2093,19 @@ def make_context_window(owner, read_only=False):
                 k = self.groups[n]['kind']; kinds[k] = kinds.get(k, 0) + 1
             box.setInformativeText(", ".join(f"{k}: {v}" for k, v in kinds.items()) +
                 "\nWhole entries are removed, including their commands and results.\nA local Git checkpoint is kept before deletion.")
-            box.setDetailedText("\n".join(f"Group {n}: {context_reading_preview(self.groups[n],self.parts[n])}" for n in ids))
+            box.setDetailedText("\n".join(f"Group {n}: {context_reading_preview(self.parts[n])}" for n in ids))
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
             box.button(QMessageBox.StandardButton.Yes).setText("Delete")
             box.setDefaultButton(QMessageBox.StandardButton.Cancel)
             return box.exec() == QMessageBox.StandardButton.Yes
 
-        def delete_checked(self, confirm=True):
-            if self.read_only or self._deleting or not self.checked:
-                return False
-            ids = sorted(self.checked, key=self.positions.get)
-            if confirm and not self.confirm_delete(ids):
-                return False
-            current = {g['id']: g for g in self.owner.session.state['groups']}
-            if (self.owner.session.state['id'] != self.ident or getattr(self.owner, 'busy', False)
-                    or self.owner.session.state['attributes'] != self.shape_snapshot['attributes']
-                    or any(n not in current or payload_bytes(current[n]) != self.fingerprints[n] for n in ids)):
-                self.last_error = "Context changed. Refresh and check the entries again."
-                self.footer.setText(self.last_error)
-                return False
-            before_groups = payload_bytes(self.owner.session.state['groups'])
-            self._deleting = True; self.setEnabled(False)
-            self.footer.setText("Saving local checkpoint and deleting selection…")
-            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-            try:
-                self.owner.delete(ids, push=False, expected_attributes=self.shape_snapshot['attributes'])
-                self.changed = True
-                self.checked.clear()
-                self.reload()
-                return True
-            except (Exception, KeyboardInterrupt) as error:
-                # Deletion can reach disk before Git fails. Sync that change on close.
-                after_groups = self.owner.session.state['groups']
-                mutated = payload_bytes(after_groups) != before_groups
-                self.changed = self.changed or mutated
-                after = {g['id']: g for g in after_groups}
-                # A deletion marker can reuse the ID of the deleted entry.
-                self.checked = {n for n in self.checked if n in after and
-                                payload_bytes(after[n]) == self.fingerprints.get(n)}
-                self.last_error = str(error) or "Deletion interrupted. Inspect the selection before trying again."
-                if mutated:
-                    self.last_error += " Saved context changed; final recording/sync is still due on close."
-                self.reload()
-                self.footer.setText(self.last_error)
-                return False
-            finally:
-                self._deleting = False; self.setEnabled(True)
-                self.delete_button.setEnabled(bool(self.checked) and not self.read_only)
+        def delete_checked(self):
+            ids = [n for n in self.groups if n in self.checked]
+            if ids and self.confirm_delete(ids):
+                self.change_context(ids, partial(self.owner.delete, ids, push=False), deleting=True)
 
         def done(self, result):
             self.owner._context_place = {'shape_open': self.shape_toggle.isChecked(),
-                                         'shape_mode': self.shape_mode.currentText(),
                                          'shape_height': self.vertical_splitter.sizes()[0] if self.shape_toggle.isChecked() else self.shape_height,
                                          'expanded': {n: set(parts) for n, parts in self.expanded.items()
                                                       if n in self.groups}}
@@ -2322,11 +2211,13 @@ class PulseControl:
                 self.info.update(calls=self.session.state['calls'], cwd=self.session.state['cwd'],
                                  model=self.session.config['model'], effort=self.session.config['effort'],
                                  tier=self.session.config.get('service_tier', 'default'))
-                return dict(self.info, ok=True, state='pausing' if self.pausing else
-                            ('held' if self.holding and (self.waiting or self.running is None) else
-                             'holding' if self.holding else 'running' if self.running else 'ready'),
-                            running=self.running, queued=self.pending, last=self.last,
-                            guarded_pulse_version=1, hold_version=1,
+                state = 'running' if self.running else 'ready'
+                if self.pausing:
+                    state = 'pausing'
+                elif self.holding:
+                    state = 'holding' if self.running and not self.waiting else 'held'
+                return dict(self.info, ok=True, state=state, running=self.running, queued=self.pending,
+                            last=self.last, guarded_pulse_version=1, hold_version=1,
                             accepts_pulses=True, idle_guard=self.idle_guard())
             if self.closed:
                 return {'ok': False, 'error': 'Remote control is closing'}
@@ -2587,7 +2478,7 @@ class App:
                     self.token_status = text
 
     def preflight(self, body):
-        s, c = self.session, self.session.config
+        c = self.session.config
         n = self.count_input(body)
         if n > c["active_input_tokens"] or n + c["max_output_tokens"] > c["context_window"]:
             raise ValueError(f"Input is {n:,} tokens; configured context limit reached. Use F6 for context or app.settings(...).")
@@ -2631,7 +2522,7 @@ class App:
                     except UnicodeDecodeError:
                         saved = ""
                         print("[cwd unchanged: directory name is not UTF-8.]", flush=True)
-                    if saved and Path(saved).is_dir():
+                    if saved and saved != s.state["cwd"] and Path(saved).is_dir():
                         with s.state_lock:
                             s.state["cwd"] = saved
                             s.save()
@@ -2745,7 +2636,7 @@ class App:
             state = "PUSH NOT CONFIRMED; local commit retained" if local_ok else "RECORDING NOT CONFIRMED"
             print(terminal_style("1;38;2;255;112;112") + f"{stage} {state}\n{reason}" + terminal_style("0"), flush=True)
             if required and not local_ok:
-                raise ValueError("Deletion cancelled: pre-deletion Git recording failed; groups unchanged.") from None
+                raise ValueError("Edit cancelled: Git checkpoint failed; groups unchanged.") from None
             if isinstance(error, KeyboardInterrupt):
                 raise
             return False
@@ -2755,6 +2646,7 @@ class App:
         self.receive_text()
         self.busy, self.pause = True, False
         group = None
+        saved = False
         try:
             with session.state_lock:
                 settings = dict(session.config)
@@ -2807,7 +2699,6 @@ class App:
             final = self.api.generate(body)
             with session.state_lock:
                 received_at = now()
-                session.state["last_response_at"] = received_at
                 session.state["previous_context"]["sent_at"] = self.api.sent_at
                 elapsed = time.monotonic() - started
                 group.update(response_id=final.get("id"), status=final.get("status"),
@@ -2882,6 +2773,7 @@ class App:
             with session.state_lock:
                 session.state["pending"] = None
                 session.save()
+                saved = True
             # A text reply uses one call without ending the run.
             return keep_going and not self.pause
         except (APIError, ValueError, OSError, EOFError, KeyboardInterrupt) as error:
@@ -2898,7 +2790,7 @@ class App:
             return False
         finally:
             self.busy = self.pause = False
-            self.record_git("text" if mode == "CHAT" else mode.lower(), group=group, push=mode == "CHAT")
+            self.record_git("text" if mode == "CHAT" else mode.lower(), group=group, push=mode == "CHAT", already_saved=saved)
             self.receive_text()
 
     @with_state_lock
@@ -2978,21 +2870,34 @@ class App:
         if self.busy or s.state.get('pending'):
             raise ValueError("Wait for the current call to finish")
         selected = set(ids)
-        groups = {g['id']: g for g in s.state['groups']}
-        if not selected or not selected <= groups.keys():
+        groups = {g['id']: g for g in s.state['groups'] if g['id'] in selected}
+        if not groups or len(groups) != len(selected):
             raise ValueError("Choose existing entries")
         if expected_attributes is not None and expected_attributes != s.state['attributes']:
             raise ValueError("Names or switches changed; refresh")
-        if expected is not None and any(expected.get(n) != payload_bytes(groups[n]) for n in selected):
-            raise ValueError("Context changed; refresh")
-        return selected, groups
+        if expected is not None:
+            for n, group in groups.items():
+                if expected.get(n) != payload_bytes(group):
+                    raise ValueError("Context changed; refresh")
+        return groups
 
     # Change which entry contents Knight includes in model input.
     @with_state_lock
-    def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False, field="Whole entry", *, action=None):
-        selected, groups = self._edit_targets(ids, expected, expected_attributes)
+    def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False,
+                           field="Whole entry", *, action=None, tool_choice=None):
+        groups = self._edit_targets(ids, expected, expected_attributes)
         off = off_by_field(self.session.state)
-        if isinstance(active, dict):
+        targets = None
+        selected = set(groups)
+        if tool_choice is not None:
+            selected, changes = self._tool_selection(groups, off, tool_choice)
+            if not selected:
+                return 0
+            changes.update(active)
+            label = 'tool fields ' + tool_choice
+            if 'entry' in changes:
+                label += ' + ON'
+        elif isinstance(active, dict):
             if field != 'Whole entry' or not active.keys() <= {'entry', 'command', 'output'}:
                 raise ValueError("Use entry, command or output keys instead of field")
             changes = active
@@ -3003,14 +2908,20 @@ class App:
             key = 'entry' if field == 'Whole entry' else field.lower()
             changes = {key: active}
             label = 'context' if key == 'entry' else field
-            label += (' on' if active else ' off') if type(active) is bool else ' set'
-        targets = None
+            if type(active) is bool:
+                label += ' on' if active else ' off'
+            else:
+                label += ' set'
+
         for key, value in changes.items():
             hidden = off[key]
             eligible = selected
-            if key != 'entry':
-                eligible = {n for n in selected if n in hidden or
-                            (value is not True and any(switchable_paths(groups[n], key.title())))}
+            if key != 'entry' and tool_choice is None:
+                eligible = selected & hidden
+                if value is not True:
+                    for n in selected - hidden:
+                        if any(switchable_paths(groups[n], key.title())):
+                            eligible.add(n)
             if type(value) is bool:
                 on = eligible if value else set()
             elif isinstance(value, set):
@@ -3024,39 +2935,34 @@ class App:
         count = self._save_switches(off, action or label, push, targets=targets)
         return bool(count) if type(active) is bool else count
 
-    @with_state_lock
     def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_attributes=None, push=False):
-        """Set both text switches. With enable=True, also turn on the whole entry."""
         if choice not in ("Command", "Output", "Swap", "Smaller") or type(enable) is not bool:
             raise ValueError("Choose Command, Output, Swap or Smaller and a boolean enable")
-        selected, groups = self._edit_targets(ids, expected, expected_attributes)
-        off = off_by_field(self.session.state)
+        desired = {'entry': True} if enable else {}
+        return self.set_context_active(ids, desired, expected, expected_attributes, push, tool_choice=choice)
+
+    def _tool_selection(self, groups, off, choice):
         pairs = set()
         desired = {'command': set(), 'output': set()}
-        for n in selected:
-            group = groups[n]
+        for n, group in groups.items():
             if group['kind'] != 'request':
                 continue
-            if not any(switchable_paths(group, 'Command')) or not any(switchable_paths(group, 'Output')):
+            sizes = tool_sizes(group, switchable_only=True)
+            if len(sizes) != 2:
                 continue
-            keep = choice
             if choice == 'Smaller':
-                sizes = entry_measure(group, off)["field_bytes"]
-                if not min(sizes.values()) or sizes['Command'] == sizes['Output']:
+                command, output = sizes['Command'], sizes['Output']
+                if not command or not output or command == output:
                     continue
-                keep = min(sizes, key=sizes.get)
+                keep = 'command' if command < output else 'output'
+                desired[keep].add(n)
             pairs.add(n)
-            if choice != 'Swap':
-                desired[keep.lower()].add(n)
-        if not pairs:
-            return 0
         if choice == 'Swap':
             desired['command'] = pairs - off['output']
             desired['output'] = pairs - off['command']
-        if enable:
-            desired['entry'] = True
-        action = 'tool fields ' + choice + (' + ON' if enable else '')
-        return self.set_context_active(pairs, desired, push=push, action=action)
+        elif choice in ('Command', 'Output'):
+            desired[choice.lower()] = pairs
+        return pairs, desired
 
     def _save_switches(self, off, action, push, *, targets=None):
         previous = self.session.state
@@ -3073,7 +2979,8 @@ class App:
         state = dict(previous, attributes=dict(previous['attributes'], off=updated))
         if whole:
             self.record_git('before ' + event, required=True, already_saved=True)
-            update_context_changes(state, previous)
+            if previous.get("previous_context") is None:
+                update_context_changes(state, previous)
             activity = dict(previous.get('context_activity', {}))
             baseline = previous.get('previous_context', {}).get('activity', {})
             stamp = now()
@@ -3090,7 +2997,7 @@ class App:
     # Name entries for lookup without changing model input.
     @with_state_lock
     def name_entries(self, ids, name, *, expected=None, expected_attributes=None):
-        selected, _ = self._edit_targets(ids, expected, expected_attributes)
+        selected = self._edit_targets(ids, expected, expected_attributes)
         previous = self.session.state
         attributes = previous['attributes']
         labels = attributes['labels'].copy()
@@ -3122,17 +3029,10 @@ class App:
     def edit_context(self, group_id, path, text, expected=None, push=False, *, expected_attributes=None):
         """Save a local Git checkpoint before changing text or removing an image."""
         s = self.session
-        if getattr(self, "busy", False):
-            raise ValueError("Wait for the current call to finish")
-        if expected_attributes is not None and expected_attributes != s.state['attributes']:
-            raise ValueError("Names or switches changed; refresh")
-        index = next((i for i, g in enumerate(s.state['groups']) if g['id'] == group_id), None)
-        if index is None:
-            raise ValueError("This entry no longer exists; refresh")
-        group = s.state['groups'][index]
-        original = payload_bytes(group)
-        if expected is not None and original != expected:
-            raise ValueError("Context changed; refresh before editing")
+        if isinstance(expected, bytes):
+            expected = {group_id: expected}
+        groups = self._edit_targets([group_id], expected, expected_attributes)
+        group = groups[group_id]
         path = tuple(path)
         targets = {p: title for title, _, _, p in context_sections(group, with_targets=True) if p is not None}
         if path not in targets:
@@ -3149,58 +3049,32 @@ class App:
                 return False
             replacement = replace_path_text(group, path, text)
             label = targets[path].split(" · ")[0]
-        if not self.record_git(f"before edit group {group_id}", required=True):
-            raise ValueError("Pre-edit Git recording failed; text unchanged")
-        if payload_bytes(s.state['groups'][index]) != original:
-            raise ValueError("Context changed while checkpointing; refresh")
+        self.record_git(f"before edit group {group_id}", required=True)
         stamp = now()
         replacement['human_edits'] = [row for row in replacement.get('human_edits', [])
                                       if row.get('path') != list(path)]
         replacement['human_edits'].append({'path': list(path), 'at': stamp, 'label': label})
-        previous = s.state
-        groups = list(previous['groups']); groups[index] = replacement
-        s.state = dict(previous, groups=groups)
-        try:
-            s.save()
-        except BaseException:
-            s.state = previous
-            raise
-        if not self.record_git(f"after edit group {group_id}", push=push):
-            raise ValueError("Edited text is saved; final Git recording is still due")
+        updated = [replacement if g is group else g for g in s.state['groups']]
+        self._save_context_change(dict(s.state, groups=updated), f"after edit group {group_id}", push)
         return True
 
-
     @with_state_lock
-    def delete(self, ids, *, push=True, expected_attributes=None):
-        s = self.session
-        if expected_attributes is not None and expected_attributes != s.state['attributes']:
-            raise ValueError("Names or switches changed; refresh")
-        groups = s.state["groups"]
-        selected = set(ids)
-        if not selected or not selected <= {g["id"] for g in groups}:
-            raise ValueError("Use entry IDs from the context window")
-        self.record_git("before delete " + " ".join(map(str, ids)), required=True)
-        attributes = s.state['attributes']
-        labels = attributes['labels'].copy()
-        for n in selected:
-            labels.pop(str(n), None)
-        separate = set(attributes['off']['entry']) | set(map(int, labels))
-        replacement = delete_in_place(groups, selected, now(), s.state["calls"], separate)
-        previous = s.state
-        s.state = dict(previous, groups=replacement)
+    def delete(self, ids, *, push=True, expected=None, expected_attributes=None):
+        selected = self._edit_targets(ids, expected, expected_attributes)
+        previous = self.session.state
+        event = 'delete ' + ' '.join(map(str, selected))
+        self.record_git('before ' + event, required=True)
+        attributes = previous['attributes']
+        labels = {n: name for n, name in attributes['labels'].items() if int(n) not in selected}
+        off = {field: [n for n in ids if n not in selected] for field, ids in attributes['off'].items()}
+        separate = set(off['entry']) | set(map(int, labels))
+        remaining = delete_in_place(previous['groups'], set(selected), now(), previous['calls'], separate)
+        state = dict(previous, groups=remaining, attributes=dict(attributes, off=off, labels=labels))
         if 'context_changes' in previous:
-            s.state['context_changes'] = {key: [n for n in values if n not in selected]
-                                          for key, values in previous['context_changes'].items()}
-        off = {key: [n for n in ids if n not in selected] for key, ids in attributes['off'].items()}
-        s.state['attributes'] = dict(attributes, off=off, labels=labels)
-        try:
-            s.save()
-        except BaseException:
-            s.state = previous
-            raise
-        print("Deleted selection:", ", ".join(map(str, ids)))
-        print("Content gaps remain in place; adjacent gaps/old receipts compacted. See open_context_window(app).")
-        self.record_git("after delete " + " ".join(map(str, ids)), push=push)
+            state['context_changes'] = {k: [n for n in ids if n not in selected]
+                                        for k, ids in previous['context_changes'].items()}
+        self._save_context_change(state, 'after ' + event, push)
+        print('Deleted selection:', ', '.join(map(str, sorted(selected))))
 
     def status(self):
         s, c = self.session, self.session.config
@@ -3286,12 +3160,7 @@ class App:
         from prompt_toolkit.layout.processors import BeforeInput
         from prompt_toolkit.patch_stdout import patch_stdout
         # Ask for the key first so two threads never read stdin at once.
-        if not self.api.key:
-            if not sys.stdin.isatty():
-                raise APIError("Export OPENAI_API_KEY before opening the console")
-            self.api.key = getpass.getpass("OpenAI API key (not saved): ").strip()
-            if not self.api.key:
-                raise APIError("No API key supplied")
+        self.api.require_key()
         actions = queue.Queue()
         closed, working = threading.Event(), threading.Event()
         python = InteractiveConsole(dict(globals(), app=self, session=self.session))
@@ -3340,68 +3209,7 @@ class App:
             @bindings.add('enter', filter=has_focus(calls))
             def finish_count(event):
                 event.app.layout.focus(prompt.default_buffer)
-            voice_process = voice_thread = None
-            recording = False
 
-            def collect_voice(process):
-                nonlocal voice_process, recording
-                transcript = []
-                try:
-                    with process.stdout, process.stderr:
-                        streams = [process.stdout, process.stderr]
-                        while streams:
-                            for stream in select.select(streams, [], [])[0]:
-                                line = stream.readline()
-                                if not line:
-                                    streams.remove(stream)
-                                elif stream is process.stdout:
-                                    transcript.append(line)
-                                else:
-                                    print(line, end="", flush=True)
-                    if process.wait() == 0 and not closed.is_set():
-                        text = "".join(transcript).rstrip("\n")
-                        if text.strip():
-                            with self.endpoint.lock:
-                                self.endpoint.messages.append(("human", text))
-                            self.endpoint.signal()
-                finally:
-                    process.stdin.close()
-                    recording = False
-                    voice_process = None
-
-            def finish_voice():
-                nonlocal recording
-                recording = False
-                process = voice_process
-                if process is not None:
-                    try:
-                        process.stdin.write("\n")
-                        process.stdin.flush()
-                    except (BrokenPipeError, ValueError):
-                        pass
-
-            @bindings.add('enter', filter=Condition(lambda: recording), eager=True)
-            def finish_recording(event):
-                finish_voice()
-
-            @bindings.add('f2')
-            def voice(event):
-                nonlocal voice_process, voice_thread, recording
-                if recording:
-                    finish_voice()
-                elif voice_process is None:
-                    try:
-                        voice_process = subprocess.Popen(
-                            [sys.executable, '-u', '-B', str(Path(__file__).resolve().parent / 'tools/voice.py')],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, start_new_session=True,
-                            env=dict(os.environ, OPENAI_API_KEY=self.api.key))
-                    except OSError as error:
-                        print(f"Voice: {error}", flush=True)
-                        return
-                    recording = True
-                    voice_thread = threading.Thread(target=collect_voice, args=(voice_process,), name='knight-voice')
-                    voice_thread.start()
             prompt = PromptSession(key_bindings=bindings)
             prompt.layout.current_window.style = "fg:#e6c478"
             count_control = BufferControl(calls, input_processors=[BeforeInput('Next calls: ')])
@@ -3424,12 +3232,12 @@ class App:
                         column += cells
                 return rows
 
-            reply_window = Window(FormattedTextControl(reply_text), height=reply_rows,
+            reply_window = Window(FormattedTextControl(reply_text), height=lambda: reply_pane.max_available_height,
                                   wrap_lines=True, style="fg:ansiwhite")
 
             def reply_height():
                 size = prompt.app.output.get_size()
-                return min(max(1, size.rows // 3), reply_rows())
+                return min(max(1, size.rows // 3), reply_pane.max_available_height)
 
             reply_pane = ScrollablePane(reply_window, height=reply_height,
                                        keep_cursor_visible=False, keep_focused_window_visible=False, display_arrows=False)
@@ -3446,7 +3254,7 @@ class App:
             prompt.app.before_render += refresh_reply
             def reply_hint():
                 above = "More above · PgUp" if reply_pane.vertical_scroll else ""
-                below = "More below · PgDn" if reply_pane.vertical_scroll + reply_height() < reply_rows() else ""
+                below = "More below · PgDn" if reply_pane.vertical_scroll + reply_height() < reply_pane.max_available_height else ""
                 return " | ".join(part for part in (above, below) if part)
 
             hint = ConditionalContainer(Window(FormattedTextControl(reply_hint), height=1,
@@ -3460,8 +3268,8 @@ class App:
                 with self.endpoint.lock:
                     run = self.endpoint.running
                     progress = f"Run {run['pulse']}/{run['count']}" if run else state
-                mode = "Recording; Enter finishes" if recording else "Transcribing" if voice_process is not None else "Python" if python_mode else "Text"
-                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | F2 mic | Tab calls | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
+                mode = "Python" if python_mode else "Text"
+                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | Tab calls | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
 
             def wake(context):
                 while not context.input_is_ready():
@@ -3480,9 +3288,11 @@ class App:
                 try:
                     while not closed.is_set():
                         try:
-                            line = prompt.prompt("\n... " if python_mode and python.buffer else "\n>>> " if python_mode else "\ntext:", inputhook=wake, default=draft,
-                                                 bottom_toolbar=toolbar, refresh_interval=.2,
-                                                 handle_sigint=False)
+                            prefix = "text:"
+                            if python_mode:
+                                prefix = "... " if python.buffer else ">>> "
+                            line = prompt.prompt("\n" + prefix, inputhook=wake, default=draft,
+                                                 bottom_toolbar=toolbar, refresh_interval=.2, handle_sigint=False)
                             if line is None:
                                 draft = prompt.default_buffer.text
                                 self.receive_text()
@@ -3507,17 +3317,9 @@ class App:
                     closed.set()
                     self.pause = True
                     self.endpoint.handle({'session_id': self.session.state['id'], 'op': 'pause'})
-                    process = voice_process
-                    if process is not None and process.poll() is None:
-                        try:
-                            process.send_signal(signal.SIGINT)
-                        except ProcessLookupError:
-                            pass
-                    if voice_thread is not None:
-                        voice_thread.join()
 
         self.status()
-        print("F2 records; Enter finishes. F3 replies. Tab edits Calls; F4 runs them. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (app/session); Ctrl-D closes.", flush=True)
+        print("F3 replies. Tab edits Calls; F4 runs them. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (app/session); Ctrl-D closes.", flush=True)
         threading.Thread(target=self.watch_input_tokens, args=(closed,),
                          name='knight-token-count', daemon=True).start()
         reader = threading.Thread(target=read_input, name='knight-terminal')
