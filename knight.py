@@ -2536,16 +2536,19 @@ class App:
         projected = re.sub(
             rb"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}",
             b"[inline image omitted; original in this group's raw_output]", raw)
-        clipped = len(projected) > c["observation_bytes"]
-        if clipped:
-            projected = projected[:c["observation_bytes"]]
-        text = projected.decode("utf-8", errors="replace")
-        if projected != raw:
+        limit = c["observation_bytes"]
+        clipped = len(projected) > limit
+        if clipped or projected != raw:
             with s.state_lock:
                 group["raw_output"] = raw.decode("utf-8", errors="replace")
         if clipped:
-            text += (f"\n[Output clipped. Full text: {s.state_path}, "
-                     f"group {group['id']}, raw_output.]")
+            head = limit // 2
+            tail = limit - head
+            text = projected[:head].decode("utf-8", errors="ignore")
+            text += f"\n[Middle omitted. Full text: {s.state_path}, group {group['id']}, raw_output.]\n"
+            text += projected[-tail:].decode("utf-8", errors="ignore")
+        else:
+            text = projected.decode("utf-8", errors="replace")
         result = {"recorded_at": now(), "exit": code, "timed_out": timed_out, "interrupted": interrupted,
                   "seconds": time.monotonic() - started, "output": text}
         print(terminal_style("38;2;150;170;190") + text + terminal_style("0"), end="" if text.endswith("\n") else "\n")
