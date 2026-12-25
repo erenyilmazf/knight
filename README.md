@@ -219,8 +219,8 @@ cwd:/home/demo
 
 ## Install once
 
-You’ll need Linux, Bash, Git, Python 3.10+ with `venv` and `pip`, and access to
-OpenAI’s Responses API. In Bash:
+Use Linux, Bash, Git and Python 3.10+ with access to OpenAI’s Responses API.
+For Terminal Knight alone, skip the venv and pip steps.
 
 ```bash
 git clone https://github.com/erenyilmazf/knight.git
@@ -279,6 +279,21 @@ app.settings("input_shape", True)
 
 Press F8 again to return to message entry. Shell commands run with the Unix
 permissions of whoever launched Knight; model requests use that user’s API account.
+
+### Terminal Knight
+
+For a Python prompt without the GUI or Wire, close Knight and open the same session:
+
+```bash
+python3 -B terminal_knight.py --session first
+```
+
+Try `app.show_context()` or `app.body()["input"]`. `app.one()` asks for text;
+`app.run_pulses(2)` allows two model calls with Bash. Ctrl-D closes the session.
+
+Both consoles share `session.json`. New sessions here use local Git commits.
+`app.settings("git_enabled", False)` disables Git checkpoints, including before deletion.
+`auto_push` defaults to `False` here. A push from any session pushes the branch, not just that session.
 
 ## What goes into each model call
 

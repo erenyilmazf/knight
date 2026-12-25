@@ -1,0 +1,1629 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# Copyright (C) 2026 Eren Yilmaz
+"""Terminal Knight: standard-library Python console, hand compaction, Bash and optional Git.
+
+Use --session NAME to open or create a session. Use --list to see saved names."""
+
+import argparse
+import base64
+from datetime import datetime
+import fcntl
+import getpass
+import json
+import os
+import platform
+from functools import wraps
+import threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from uuid import uuid4
+
+VERSION = '0.2'
+API_ROOT = "https://api.openai.com/v1"
+DEFAULTS = {
+    "input_shape": False,
+    "input_markers": True,
+    "input_switch_notices": True,
+    "git_enabled": True,
+    "auto_push": False,
+    "service_tier": "default",
+    "model": "gpt-5.6-terra", "effort": "max", "reasoning_context": "current_turn",
+    "max_output_tokens": 128000, "context_window": 1050000,
+    "active_input_bytes": 16777216, "active_input_tokens": 922000,
+    "observation_bytes": 4194304,
+    "bash_timeout": 86400, "api_timeout": 86400,
+    "cache_mode": "explicit",
+}
+
+
+# The current HUD goes in instructions, not in the saved history.
+HUD_TEMPLATE = """================ STATUS ================
+An action is a Bash command.
+agent_id:{agent_id} | wrapper:{wrapper}
+mode:{mode}
+allowed_model_output:{response}
+A_OBSERVE := {{a | a is a read-only Bash command}}
+A_ACT := {{a | a is a state-changing Bash command}}
+task:{task}
+model_call_in_run:{action_number}
+model_calls_left_after_this:{actions_remaining_after_this}
+model:{model}
+effort:{effort}
+host:{host} | os:{os} | arch:{arch}
+cwd:{cwd}
+session:{session}
+Knight prepared this input at {timestamp}.
+========================================"""
+BASH_TOOL = {
+    "type": "function", "name": "bash",
+    "description": "Run a Bash command",
+    "strict": True,
+    "parameters": {"type": "object", "properties": {"command": {"type": "string"}},
+                   "required": ["command"], "additionalProperties": False},
+}
+
+
+def terminal_style(code):
+    return f"\033[{code}m" if sys.stdout.isatty() else ""
+
+
+def now():
+    return datetime.now().astimezone().isoformat(timespec="milliseconds")
+
+
+def atomic_json(path, data):
+    temporary = path.with_name(path.name + ".tmp")
+    with temporary.open("w", encoding="utf-8") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
+        handle.write("\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def payload_bytes(body):
+    """Encode JSON exactly as Knight sends it."""
+    return json.dumps(body, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def reasoning_report(body, response):
+    """Count reasoning items sent and matching removals reported by the API, not tokens."""
+    sent = [i.get("id") for i in body["input"] if i.get("type") == "reasoning"]
+    label = f"Reasoning items: {len(sent)} sent | "
+    notices = response.get("input_transformations")
+    if not isinstance(notices, list):
+        return label + "diagnostics unavailable"
+    removed = {}
+    for notice in notices:
+        if not isinstance(notice, dict):
+            return label + "diagnostics unavailable"
+        if notice.get("type", "reasoning") != "reasoning" or notice.get("action") != "removed":
+            continue
+        ident = notice.get("id")
+        if isinstance(ident, str) and ident in sent:
+            removed[ident] = str(notice.get("reason") or "unknown")
+    if not removed:
+        return label + "0 reported removed"
+    reasons = ", ".join(sorted(set(removed.values())))
+    return label + f"{len(removed)} removed ({reasons})"
+
+
+def input_message(text, role="user"):
+    return {"type": "message", "role": role, "content": [{
+        "type": "input_text", "text": text,
+    }]}
+
+
+def command_output(outcome):
+    """Attach an image if a successful command prints only its absolute path."""
+    result = json.dumps(outcome, ensure_ascii=False)
+    lines = [line.strip() for line in outcome["output"].splitlines() if line.strip()]
+    types = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+    if outcome["exit"] != 0 or len(lines) != 1:
+        return result
+    path = Path(lines[0])
+    if not path.is_absolute() or path.suffix.lower() not in types:
+        return result
+    try:
+        if not path.is_file():
+            raise ValueError("Image path must be a regular file")
+        data = path.read_bytes()
+        if not data:
+            raise ValueError("Empty image file")
+        url = "data:" + types[path.suffix.lower()] + ";base64," + base64.b64encode(data).decode("ascii")
+        if len(url) > 20 * 1024 * 1024:
+            raise ValueError("Encoded image exceeds the API's 20 MiB limit")
+    except (OSError, ValueError) as error:
+        return json.dumps(dict(outcome, image_error=str(error)), ensure_ascii=False)
+    return [{"type": "input_text", "text": result}, {"type": "input_image", "image_url": url}]
+
+
+def tool_text(output):
+    return output[0]["text"] if isinstance(output, list) else output
+
+
+def visible_text(item):
+    if item.get("type") == "function_call":
+        return f"[proposed {item.get('name')}] {item.get('arguments', '')}"
+    if item.get("type") == "function_call_output":
+        return f"[tool result {item.get('call_id')}]\n{tool_text(item.get('output', ''))}"
+    if item.get("type") == "reasoning":
+        return "[opaque reasoning item retained; no raw reasoning text is displayed]"
+    content = item.get("content", "")
+    if isinstance(content, str):
+        return content
+    return "\n".join(p.get("text", p.get("refusal", "")) for p in content)
+
+
+def validate_settings(config):
+    if config.get("service_tier", "default") not in {"default", "fast"}:
+        raise ValueError("service_tier must be default or fast")
+    if config["effort"] not in {"low", "medium", "high", "xhigh", "max"}:
+        raise ValueError("Unknown effort setting")
+    if config["reasoning_context"] not in {"all_turns", "current_turn", "auto"}:
+        raise ValueError("Unknown reasoning_context")
+    if config["cache_mode"] not in {"explicit", "off", "default"}:
+        raise ValueError("cache_mode must be explicit, off or default")
+    for key in ("max_output_tokens", "context_window",
+                "bash_timeout", "api_timeout", "active_input_bytes",
+                "active_input_tokens", "observation_bytes"):
+        if type(config[key]) is not int or config[key] <= 0:
+            raise ValueError(f"Invalid {key}")
+    if not 1 <= config["max_output_tokens"] <= 128000:
+        raise ValueError("max_output_tokens must be between 1 and 128000")
+    for key in ("input_shape", "input_markers", "input_switch_notices", "git_enabled", "auto_push"):
+        if type(config.get(key, DEFAULTS[key])) is not bool:
+            raise ValueError(f"{key} must be a boolean")
+    if not isinstance(config["model"], str) or not config["model"].strip():
+        raise ValueError("Missing model name")
+
+
+class APIError(RuntimeError):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise APIError(f"Unexpected API redirect ({code}); request not forwarded")
+
+
+class API:
+    def __init__(self, timeout=1800):
+        self.timeout = timeout
+        self.key = os.environ.get("OPENAI_API_KEY", "")
+        self.opener = urllib.request.build_opener(NoRedirect())
+
+    def require_key(self):
+        if self.key:
+            return
+        if not sys.stdin.isatty():
+            raise APIError("Export OPENAI_API_KEY before using the API")
+        self.key = getpass.getpass("OpenAI API key (not saved): ").strip()
+        if not self.key:
+            raise APIError("No API key supplied")
+
+    def open(self, endpoint, payload):
+        self.require_key()
+        headers = {"Authorization": "Bearer " + self.key,
+                   "Content-Type": "application/json", "User-Agent": "local-knight/" + VERSION}
+        for env, name in (("OPENAI_ORG_ID", "OpenAI-Organization"),
+                          ("OPENAI_PROJECT_ID", "OpenAI-Project")):
+            if os.environ.get(env):
+                headers[name] = os.environ[env]
+        request = urllib.request.Request(API_ROOT + endpoint,
+                    payload_bytes(payload),
+                    headers, method="POST")
+        try:
+            # print(request.data.decode("utf-8"), file=open(Path.home() / "ter-request.txt", "a", encoding="utf-8"), flush=True)
+            if endpoint == "/responses":
+                self.sent_at = now()
+            return self.opener.open(request, timeout=self.timeout)
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", "replace")
+            # Retrying could charge twice.
+            raise APIError(f"HTTP {error.code}: {detail}") from None
+        except (urllib.error.URLError, TimeoutError) as error:
+            raise APIError(str(error)) from None
+
+    def count(self, body):
+        allowed = {"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls",
+                   "reasoning", "truncation"}
+        with self.open("/responses/input_tokens", {k: v for k, v in body.items() if k in allowed}) as response:
+            result = json.load(response)
+        value = result.get("input_tokens")
+        if type(value) is not int or value < 0:
+            raise APIError("Token-count endpoint returned no valid input_tokens")
+        return value
+
+    def generate(self, body):
+        """Return the API response whether or not it was streamed."""
+        with self.open("/responses", dict(body, stream=True)) as response:
+            if "text/event-stream" not in response.headers.get("Content-Type", ""):
+                return json.load(response)
+            parts = []
+            for raw in response:
+                line = raw.decode("utf-8").rstrip("\r\n")
+                if line.startswith("data:"):
+                    parts.append(line[5:].lstrip())
+                elif not line and parts:
+                    data, parts = "\n".join(parts), []
+                    if data == "[DONE]":
+                        continue
+                    event = json.loads(data)
+                    if event.get("type") in {"response.completed", "response.incomplete", "response.failed"}:
+                        return event["response"]
+                    if event.get("type") == "error":
+                        raise APIError(str(event))
+            raise APIError("Stream ended without a final response; execution was not authorized")
+
+
+def context_input_items(items, cache_mode):
+    if cache_mode != "explicit":
+        return items
+    for item in items:
+        content = item.get("content")
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "input_text":
+                part["prompt_cache_breakpoint"] = {"mode": "explicit"}
+    return items
+
+
+def without_reasoning(value):
+    """Remove reasoning items from partial output without changing quoted text."""
+    def is_reasoning(item):
+        return isinstance(item, dict) and item.get("type") == "reasoning"
+    if isinstance(value, list):
+        return [without_reasoning(item) for item in value if not is_reasoning(item)]
+    if isinstance(value, dict):
+        if is_reasoning(value):
+            return None
+        return {key: without_reasoning(item) for key, item in value.items()
+                if not is_reasoning(item)}
+    return value
+
+
+def without_cache_markers(value):
+    if isinstance(value, list):
+        return [without_cache_markers(item) for item in value]
+    if isinstance(value, dict):
+        return {key: without_cache_markers(item) for key, item in value.items()
+                if key != "prompt_cache_breakpoint"}
+    return value
+
+
+def response_datetime(stamp):
+    """Ignore timestamps without a time zone."""
+    if not isinstance(stamp, str):
+        return None
+    try:
+        result = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        return result if result.utcoffset() is not None else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def off_by_field(state):
+    return {field: set(ids) for field, ids in state['attributes']['off'].items()}
+
+
+def context_off_ids(state):
+    saved = {group['id'] for group in state['groups']}
+    return saved.intersection(state['attributes']['off']['entry'])
+
+
+def context_selection(state):
+    """Keep IDs and switch counts for the next comparison, not message text."""
+    entries, markers = [], []
+    for group in state['groups']:
+        target = entries if marker_rows(group) is None else markers
+        target.append(group['id'])
+    return {'entries': entries, 'markers': markers, 'off': sorted(context_off_ids(state)),
+            'activity': dict(state.get('context_activity', {}))}
+
+
+def context_difference(state, current=None):
+    previous = state.get('previous_context')
+    if previous is None:
+        return None
+    if current is None:
+        current = context_selection(state)
+    old_entries, entries = set(previous['entries']), set(current['entries'])
+    old_markers, markers = set(previous['markers']), set(current['markers'])
+    shared = (old_entries & entries) | (old_markers & markers)
+    old_off, off = set(previous['off']), set(current['off'])
+    return {'on': sorted(shared & (old_off - off)),
+            'off': sorted(shared & (off - old_off)),
+            'new': len(entries - old_entries), 'deleted': len(old_entries - entries)}
+
+
+def update_context_changes(state, previous=None):
+    """Track whole-entry changes for the next call."""
+    difference = context_difference(state)
+    if difference is not None:
+        on, hidden = difference['on'], difference['off']
+    else:
+        if previous is None and 'context_changes' not in state:
+            return
+        ids = {g['id'] for g in state['groups']}
+        off = context_off_ids(state)
+        pending = state.get('context_changes', {})
+        on = set(pending.get('on', [])) & (ids - off)
+        hidden = set(pending.get('off', [])) & off
+        if previous is not None:
+            old = context_off_ids(previous) & ids
+            on |= old - off
+            hidden |= off - old
+    if on or hidden:
+        state['context_changes'] = {'on': sorted(on), 'off': sorted(hidden)}
+    else:
+        state.pop('context_changes', None)
+
+
+def recent_switch_items(state):
+    """Switch notices last one call, so they go with the HUD, not in history."""
+    changes = state.get('context_changes', {})
+    off = context_off_ids(state)
+    restored = set(changes.get('on', [])) - off
+    notices = []
+    entries, markers = [], []
+    if restored:
+        for group in state['groups']:
+            if group['id'] in restored:
+                target = markers if marker_rows(group) else entries
+                target.append(group['id'])
+    for label, ids in [('Memory', entries), ('Deletion marker', markers)]:
+        if ids:
+            word = 'group' if len(ids) == 1 else 'groups'
+            notices.append(input_message(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]", 'developer'))
+    hidden = set(changes.get('off', [])) & off
+    if hidden:
+        word = 'entry' if len(hidden) == 1 else 'entries'
+        notices.append(input_message(f"[Memory recently turned off: {len(hidden)} {word}]", 'developer'))
+    return notices
+
+
+def off_group_runs(groups, off_groups=()):
+    off = set(off_groups)
+    runs, run = {}, []
+    for group in groups:
+        n = group['id']
+        if n in off:
+            run.append(n)
+            runs[n] = run
+        else:
+            run = []
+    return runs
+
+
+def off_group_items(ids):
+    word = 'group' if len(ids) == 1 else 'groups'
+    return [input_message(f"[Memory off: {word} {compact_group_ids(ids)}]", 'developer')]
+
+
+def rounded_bash_result(text):
+    """Round elapsed seconds in Knight's result, not in the command's stdout."""
+    try:
+        result = json.loads(text)
+    except (TypeError, ValueError):
+        return text
+    if isinstance(result, dict) and "exit" in result and "output" in result and isinstance(result.get("seconds"), float):
+        result["seconds"] = round(result["seconds"], 3)
+        return json.dumps(result, ensure_ascii=False)
+    return text
+
+
+def context_view(groups, off, cache_mode="explicit", viewed_images=(), reasoning_context="current_turn",
+                 input_markers=True):
+    """Prepare one list of input items per saved group, in saved order."""
+    view = []
+    viewed_images = set(viewed_images)
+    off_runs = off_group_runs(groups, off['entry']) if input_markers else {}
+    before_user = False
+    for group in reversed(groups):
+        # A user message can arrive between Bash returning an image and its first model call.
+        if not before_user:
+            viewed_images.difference_update(group.get("new_image_call_ids", ()))
+        if not input_markers and (group['id'] in off['entry'] or marker_rows(group)):
+            view.append([])
+            continue
+        run = off_runs.get(group['id'])
+        if run is not None:
+            items = off_group_items(run) if group['id'] == run[0] else []
+            view.append(context_input_items(items, cache_mode))
+            continue
+        items = group_items(group, off)
+        for i in range(len(items) - 1, -1, -1):
+            item = items[i]
+            if item.get("role") == "user":
+                before_user = True
+            elif before_user and reasoning_context == "current_turn" and item.get("type") == "reasoning":
+                del items[i]
+            if item.get("type") != "function_call_output":
+                continue
+            output = item.get("output")
+            if isinstance(output, str):
+                item["output"] = rounded_bash_result(output)
+            elif isinstance(output, list):
+                for index, part in enumerate(output):
+                    if part.get("type") == "input_text" and "text" in part:
+                        part["text"] = rounded_bash_result(part["text"])
+                    elif before_user and part.get("type") == "input_image" and item.get("call_id") in viewed_images:
+                        item["output"][index] = {"type": "input_text",
+                            "text": f"[Image already viewed; saved in group {group['id']}]."}
+        view.append(context_input_items(items, cache_mode))
+    view.reverse()
+    return view
+
+
+def selected_view(state):
+    settings = state["settings"]
+    off = off_by_field(state)
+    return context_view(state["groups"], off, settings["cache_mode"],
+                        state.get("viewed_images", []), settings.get("reasoning_context", "current_turn"),
+                        settings.get("input_markers", True))
+
+
+def message_parts(group, item):
+    """Yield text, its path in the item, and the Wire record if present."""
+    content = item.get("content", [])
+    if isinstance(content, str):
+        parts = [(content, ("content",))]
+    else:
+        parts = []
+        for index, part in enumerate(content):
+            if not isinstance(part, dict) or part.get("type") not in {"input_text", "output_text", "text", "refusal"}:
+                parts.append((None, ()))
+                continue
+            key = "text" if "text" in part else "refusal"
+            text = part.get(key, "")
+            if isinstance(text, str):
+                parts.append((text, ("content", index, key)))
+    for text, path in parts:
+        if text and group.get("kind") == "peer" and item.get("role") == "user":
+            try:
+                records, opening, _ = edit_json(text)
+            except (ValueError, TypeError):
+                opening = ""
+            if opening and isinstance(records, list) and all(isinstance(r, dict) and isinstance(r.get("text"), str) for r in records):
+                for index, record in enumerate(records):
+                    yield record["text"], path + (index, "text"), record
+                continue
+        yield text, path, None
+
+
+def tool_value(item):
+    """Return the text, its path in the item, and the decoded fields."""
+    command = item["type"] == "function_call"
+    if command:
+        value, path, key = item.get("arguments", ""), ("arguments",), "command"
+    else:
+        output = item.get("output", "")
+        value, key = tool_text(output), "output"
+        path = ("output", 0, "text") if isinstance(output, list) else ("output",)
+    try:
+        data = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        data = value
+    if isinstance(data, dict) and isinstance(data.get(key), str):
+        return data[key], path + (key,), data
+    if not command and isinstance(data, str):
+        return data, path, {}
+    return str(value), None, {}
+
+
+def tool_sizes(group, switchable_only=False):
+    fields = {}
+    for item in group['items']:
+        kind = item.get('type')
+        if kind not in ('function_call', 'function_call_output'):
+            continue
+        text, path, _ = tool_value(item)
+        if path or not switchable_only:
+            field = 'Command' if kind == 'function_call' else 'Output'
+            fields[field] = fields.get(field, 0) + len(text.encode('utf-8'))
+    return fields
+
+
+def entry_measure(group, off):
+    """Count UTF-8 text bytes with field switches applied, even for OFF entries."""
+    fields = tool_sizes(group)
+    total = len((deletion_text(group) or '').encode('utf-8'))
+    error = group.get('error') or ''
+    for item in group['items']:
+        if item.get('type') != 'message':
+            continue
+        for text, _, _ in message_parts(group, item):
+            if text is not None:
+                total += len(text.encode('utf-8'))
+                if error and error in text:
+                    error = ''
+    total += len(error.encode("utf-8"))
+    command_off = group["id"] in off["command"]
+    output_off = group["id"] in off["output"]
+    if not command_off:
+        total += fields.get("Command", 0)
+    if not output_off:
+        total += fields.get("Output", 0)
+    return dict(content_bytes=total, field_bytes=fields, command_off=command_off, output_off=output_off)
+
+
+def group_preview(group, off, limit=110):
+    items = group_items(group, off)
+    if group.get("kind") == "request":
+        for item in items:
+            if item.get("type") != "function_call":
+                continue
+            try:
+                command = json.loads(item.get("arguments", "{}"))["command"]
+            except (json.JSONDecodeError, KeyError, TypeError):
+                command = item.get("arguments", "")
+            first = next((line.strip() for line in str(command).splitlines()
+                          if line.strip()), "")
+            if first:
+                return ("$ " + first)[:limit]
+        for item in items:
+            if item.get("type") == "message" and item.get("role") == "assistant":
+                text = " ".join(visible_text(item).split())
+                if text:
+                    return text[:limit]
+        if group.get("error"):
+            return ("error: " + str(group["error"]))[:limit]
+        return "[no visible assistant text]"
+    text = " ".join(visible_text(item) for item in items)
+    return " ".join(text.split())[:limit]
+
+
+def group_flags(group):
+    flags = []
+    items = group.get("items", [])
+    if any(item.get("type") == "function_call" for item in items):
+        flags.append("TOOL")
+    if group.get("raw_output") is not None:
+        flags.append("RAW")
+    for item in items:
+        if item.get("type") != "function_call_output":
+            continue
+        try:
+            outcome = json.loads(tool_text(item.get("output", "")))
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if not isinstance(outcome, dict):
+            continue
+        code = outcome.get("exit")
+        if type(code) is int and code != 0:
+            flags.append("E" + str(code))
+        if outcome.get("timed_out") is True:
+            flags.append("TIME")
+        if outcome.get("interrupted") is True:
+            flags.append("INT")
+    if group.get("partial_output") is not None:
+        flags.append("PART")
+    if group.get("error"):
+        flags.append("ERR")
+    return list(dict.fromkeys(flags))
+
+
+def context_sizes(state, view):
+    off = off_by_field(state)
+    sizes = {}
+    for group, items in zip(state["groups"], view):
+        row = entry_measure(group, off)
+        row["label"] = state["attributes"]["labels"].get(str(group["id"]), "")
+        row["context_active"] = group["id"] not in off["entry"]
+        reasoning = [item for item in items if item.get("type") == "reasoning"]
+        row["reasoning_bytes"] = len(payload_bytes(reasoning)) if reasoning else 0
+        sizes[group["id"]] = row
+    return sizes
+
+
+def context_rows(state):
+    off = off_by_field(state)
+    sizes = context_sizes(state, selected_view(state))
+    rows = []
+    for group in state["groups"]:
+        flags = group_flags(group)
+        if not sizes[group["id"]]["context_active"]:
+            flags.insert(0, "CTX:OFF")
+        rows.append({
+            "id": group["id"],
+            "kind": group["kind"],
+            "time": group.get("time"),
+            "call": group.get("call"),
+            **sizes[group["id"]],
+            "record_bytes": len(payload_bytes(group)),
+            "raw_output_bytes": len(group.get("raw_output", "").encode("utf-8")),
+            "flags": flags,
+            "preview": group_preview(group, off),
+        })
+    return rows
+
+
+def compact_group_ids(ids):
+    """Combine consecutive IDs without sorting them."""
+    runs = []
+    for number in ids:
+        if runs and number == runs[-1][1] + 1:
+            runs[-1][1] = number
+        else:
+            runs.append([number, number])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+
+
+def marker_rows(group):
+    key = 'gap_rows' if group.get('kind') == 'gap' else 'deletion_rows'
+    rows = group.get(key)
+    if not isinstance(rows, list) or not rows:
+        return None
+    for row in rows:
+        ids = row.get('ids') if isinstance(row, dict) else None
+        if not isinstance(ids, list) or not ids:
+            return None
+        if any(type(n) is not int or n < 1 for n in ids):
+            return None
+    return rows
+
+
+def deletion_text(group):
+    rows = marker_rows(group)
+    if rows is None:
+        return None
+    ids = sorted({n for row in rows for n in row["ids"]})
+    label = ("group " if len(ids) == 1 else "groups ") + compact_group_ids(ids)
+    if group.get("kind") != "gap":
+        return f"[Deletion record: {label}]"
+    detail = []
+    starts = [response_datetime(row.get("activity_start")) for row in rows]
+    ends = [response_datetime(row.get("activity_end")) for row in rows]
+    if all(starts) and all(ends):
+        start, end = min(starts).date().isoformat(), max(ends).date().isoformat()
+        dates = start if start == end else f"{start}..{end}"
+        detail.append("initially created " + dates)
+    if all(isinstance(row.get("calls"), list) and
+           all(type(n) is int and n > 0 for n in row["calls"]) for row in rows):
+        calls = sorted({n for row in rows for n in row["calls"]})
+        if calls:
+            detail.append("calls " + compact_group_ids(calls))
+    return "[" + "; ".join(["Removed " + label, *detail]) + "]"
+
+
+def group_items(group, off):
+    text = deletion_text(group)
+    if text is not None:
+        return [input_message(text, "developer")]
+    for field in ("Command", "Output"):
+        if group["id"] in off[field.lower()]:
+            for path in switchable_paths(group, field):
+                group = replace_path_text(group, path, f"[{field} off]")
+    items = without_cache_markers(group["items"])
+    if group.get("error") and not any(group["error"] in visible_text(item) for item in items):
+        items.append(input_message("Recorded error:\n" + group["error"]))
+    if group.get("kind") == "request" and group.get("received_at"):
+        items.append(input_message(f"[Response received {group['received_at']}]", "developer"))
+    notice = manual_edit_notice(group)
+    if notice:
+        items.insert(0, input_message(notice, "developer"))
+    return items
+
+
+def with_state_lock(method):
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with getattr(self, "session", self).state_lock:
+            return method(self, *args, **kwargs)
+    return locked
+
+
+def edit_json(text):
+    for opening, closing in (("[Quoted Wire peer messages]", "[End quoted Wire peer messages]"),
+                             ("[Wire peer messages]", "[End Wire peer messages]")):
+        stripped = text.strip()
+        if stripped.startswith(opening) and stripped.endswith(closing):
+            return json.loads(stripped[len(opening):-len(closing)].strip()), opening + "\n", "\n" + closing
+    return json.loads(text), "", ""
+
+
+def replace_path_text(value, path, text):
+    if not path:
+        return text
+    if isinstance(value, str):
+        data, opening, closing = edit_json(value)
+        return opening + json.dumps(replace_path_text(data, path, text), ensure_ascii=False) + closing
+    result = value.copy()
+    key, *tail = path
+    result[key] = replace_path_text(value[key], tail, text)
+    return result
+
+
+def switchable_paths(group, field):
+    kind = {"Command": "function_call", "Output": "function_call_output"}[field]
+    for index, item in enumerate(group["items"]):
+        if item.get("type") == kind:
+            _, path, _ = tool_value(item)
+            if path:
+                yield ("items", index, *path)
+
+
+def manual_edit_notice(group):
+    edits = group.get("human_edits", [])
+    parts = [f"{row['label']} @ {row['at']}" for row in edits
+             if isinstance(row, dict) and isinstance(row.get('label'), str)
+             and isinstance(row.get('at'), str)]
+    return "[Human-edited: " + "; ".join(parts) + "]" if parts else ""
+
+
+def context_shape_rows(state, width=64):
+    """Wrap the shape without splitting a group marker across lines."""
+    if not isinstance(width, int) or width < 1:
+        raise ValueError("Shape width must be a positive integer")
+    width = min(width, 64)
+    off = set(state['attributes']['off']['entry'])
+    rows, row, used = [], [], 0
+    for group in state.get('groups', []):
+        removed = marker_rows(group)
+        if removed is not None or group.get('kind') in {'gap', 'deletion'}:
+            count = len({n for record in removed for n in record['ids']}) if removed else None
+            token = '[' + ('.' * len(str(count)) if count else '?') + ']'
+        else:
+            active = group['id'] not in off
+            token = '|' if active else '-'
+        if row and used + len(token) > width:
+            rows.append(row); row, used = [], 0
+        row.append((group['id'], token)); used += len(token)
+    if row:
+        rows.append(row)
+    return rows
+
+
+def input_shape_items(state):
+    """Describe the current selection without reading message text."""
+    if not state.get("settings", {}).get("input_shape", False):
+        return []
+    selection = context_selection(state)
+    off = set(selection['off'])
+    call = state['calls'] + 1
+    previous = state.get('previous_context', {})
+    lines = [
+        f"Model call {call} in this session | Knight created the session at {state.get('created_at', '?')}",
+        f"Saved entries ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} | "
+        f"Deletion markers ON: {len(set(selection['markers']) - off)}/{len(selection['markers'])}",
+    ]
+    difference = context_difference(state, selection)
+    if difference is not None:
+        lines += [
+            "Changes in which saved context entries Knight included in the model input, "
+            f"call {previous['call']} -> call {call}:",
+            f"  Whole entries and deletion markers: OFF -> ON: {len(difference['on'])} | ON -> OFF: {len(difference['off'])}",
+            f"  Log entries added: {difference['new']} | deleted: {difference['deleted']}",
+        ]
+    activity = selection['activity']
+    baseline = previous.get('activity', {})
+    edits = activity.get('actions', 0) - baseline.get('actions', 0)
+    switches = activity.get('switches', 0) - baseline.get('switches', 0)
+    period = f"since model call {previous['call']}" if 'activity' in previous else "since tracking began"
+    lines.append(f"Whole-entry edits {period}: {edits} | Individual ON/OFF changes: {switches}")
+    if edits == 1:
+        lines.append(f"Whole-entry edit at {activity['latest']}")
+    elif edits:
+        lines.append(f"First edit in this period: {activity['first']} | Last edit: {activity['latest']}")
+    lines.append(f"Whole-entry edits recorded in this session: {activity.get('actions', 0)}")
+    lines.append(context_shape(state))
+    return [input_message('\n'.join(lines), "developer")]
+
+
+def context_shape(state, width=64):
+    return shape_display(context_shape_rows(state, width))
+
+
+def shape_display(rows):
+    lines = [
+        "Saved entries, oldest first. Read across, then down. Row labels: first..last group IDs.",
+        "| ON   - OFF   [.] 1–9 deleted IDs   [..] 10–99   [...] 100–999 …   [?] unknown count",
+    ]
+    for row in rows:
+        marks = ''.join(token for _, token in row)
+        lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  {marks}")
+    if not rows:
+        lines.append("(no saved entries)")
+    return '\n'.join(lines)
+
+
+class Session:
+    def __init__(self, directory):
+        self.state_lock = threading.RLock()
+        self.path = directory.expanduser().resolve()
+        self.path.mkdir(parents=True, exist_ok=True)
+        self.lock = (self.path / ".lock").open("a+")
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.lock.close()
+            raise RuntimeError("That session is already open.")
+        self.state_path = self.path / "session.json"
+        if self.state_path.exists():
+            self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if self.state.get("format") != 3:
+                raise ValueError("Expected session format 3. Close Knight and run tools/convert_selection.py --write on this session.json.")
+            attributes = self.state.get("attributes")
+            if not isinstance(attributes, dict) or not isinstance(attributes.get("labels"), dict):
+                raise ValueError("Missing entry attributes; no data changed")
+            off = attributes.get("off")
+            if not isinstance(off, dict) or not all(isinstance(off.get(key), list) for key in ("entry", "command", "output")):
+                raise ValueError("Missing switch lists; no data changed")
+            self.state["settings"] = dict(DEFAULTS, **self.state["settings"])
+        else:
+            self.state = {
+                "format": 3, "id": uuid4().hex[:8], "created_at": now(),
+                "cwd": str(Path.home()), "settings": dict(DEFAULTS),
+                "attributes": {"off": {"entry": [], "command": [], "output": []}, "labels": {}},
+                "groups": [], "calls": 0, "pending": None,
+                "cache_key": "knight-" + uuid4().hex,
+            }
+        validate_settings(self.config)
+        groups = self.state["groups"]
+        self.state.setdefault("next_group_id", max((g["id"] for g in groups), default=0) + 1)
+        self.state.setdefault("wire_outgoing_since", time.time())
+        self.recover_pending()
+        self.save()
+
+    @property
+    def config(self):
+        return self.state["settings"]
+
+    @with_state_lock
+    def save(self):
+        update_context_changes(self.state)
+        atomic_json(self.state_path, self.state)
+
+    def _new_group(self, kind, items, note):
+        """Reserve an ID without saving a row. The caller must hold state_lock."""
+        number = self.state["next_group_id"]
+        self.state["next_group_id"] += 1
+        return {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
+
+    @with_state_lock
+    def group(self, kind, items, note=""):
+        group = self._new_group(kind, items, note)
+        self.state["groups"].append(group)
+        self.save()
+        return group
+
+    @with_state_lock
+    def context(self):
+        view = selected_view(self.state)
+        off = context_off_ids(self.state)
+        self.input_groups = [
+            g["id"] for g, items in zip(self.state["groups"], view)
+            if items and g["id"] not in off
+        ]
+        return [item for items in view for item in items]
+
+    @with_state_lock
+    def recover_pending(self):
+        """Record missing results after an interruption. Never repeat a command."""
+        pending = self.state.get("pending")
+        if not pending:
+            return
+        group = next(g for g in self.state["groups"] if g["id"] == pending["group"])
+        if pending["stage"] == "api":
+            group["items"].append(input_message(
+                "[Previous API request interrupted; result unknown. "
+                "No returned command was executed by this wrapper.]"))
+        else:
+            outputs = {i.get("call_id") for i in group["items"]
+                       if i.get("type") == "function_call_output"}
+            for item in list(group["items"]):
+                if item.get("type") == "function_call" and item["call_id"] not in outputs:
+                    group["items"].append({
+                        "type": "function_call_output", "call_id": item["call_id"],
+                        "output": "UNKNOWN: interrupted before outcome was saved. Inspect current state; do not replay blindly.",
+                    })
+        message = "Recovered interrupted session without replaying an action."
+        group["items"].append(input_message(message))
+        self.state["pending"] = None
+        self.save()
+        print(message)
+
+    def close(self):
+        self.lock.close()
+
+
+class App:
+    wrapper = "terminal_knight.py"
+
+    def __init__(self, session):
+        self.session = session
+        self.api = API(session.config["api_timeout"])
+        self.busy = self.pause = False
+        self.pulse_total = 1
+        self.last_reply = "No reply yet in this console."
+        self.token_status = "Input tokens: waiting…"
+
+    def interrupt(self, signum, frame):
+        if not self.busy or self.pause:
+            raise KeyboardInterrupt
+        self.pause = True
+        print("\nPause requested; Ctrl-C again interrupts the current operation.", flush=True)
+
+    def control(self, mode, remaining, stamp=None):
+        s = self.session
+        return input_message(HUD_TEMPLATE.format(
+            agent_id=s.state["id"], wrapper=self.wrapper,
+            mode="text" if mode == "CHAT" else mode.lower(),
+            response="text" if mode == "CHAT" else "bash tool or text",
+            task="reply" if mode == "CHAT" else "execute a ∈ A_OBSERVE ∪ A_ACT",
+            action_number="-" if mode == "CHAT" else f"{self.pulse_total - remaining + 1}/{self.pulse_total}",
+            actions_remaining_after_this=0 if mode == "CHAT" else remaining - 1,
+            model=s.config["model"], effort=s.config["effort"],
+            host=platform.node(), os=platform.system(), arch=platform.machine(),
+            cwd=s.state["cwd"], session=str(s.path), timestamp=stamp or now(),
+        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. After the first call with an image, Knight keeps sending it until the next user-role message. Saved copies remain.", "developer")
+
+    @with_state_lock
+    def body(self, mode="CHAT", remaining=1):
+        c = self.session.config
+        state = self.session.state
+        history = self.session.context()
+        stamp = now()
+        status = []
+        sent_at = state.get("previous_context", {}).get("sent_at")
+        if sent_at:
+            status.append(input_message(f"Knight last sent input to the model at {sent_at}.", "developer"))
+        status += input_shape_items(state)
+        if c["input_switch_notices"]:
+            status += recent_switch_items(state)
+        status.append(self.control(mode, remaining, stamp))
+        return {
+            "model": c["model"], "input": history, "tools": [BASH_TOOL],
+            "instructions": "\n".join(visible_text(item) for item in status),
+            "tool_choice": "none" if mode == "CHAT" else "auto",
+            "parallel_tool_calls": False,
+            "reasoning": {"effort": c["effort"], "context": c["reasoning_context"]},
+            "store": False, "truncation": "disabled", "service_tier": c["service_tier"],
+            "max_output_tokens": c["max_output_tokens"],
+            "prompt_cache_key": self.session.state["cache_key"],
+            **({"prompt_cache_options": {"mode": "explicit", "ttl": "30m"}}
+               if c["cache_mode"] != "default" else {}),
+        }
+
+    def count_input(self, body):
+        size = len(payload_bytes(dict(body, stream=True)))
+        if size > self.session.config["active_input_bytes"]:
+            raise ValueError(f"Request is {size:,} bytes; active_input_bytes limit is {self.session.config['active_input_bytes']:,} bytes (not tokens). Use context switches or app.settings(...).")
+        total = self.api.count(body)
+        self.token_status = f"Input tokens: {total:,} (request)"
+        return total
+
+    def preflight(self, body):
+        c = self.session.config
+        n = self.count_input(body)
+        if n > c["active_input_tokens"] or n + c["max_output_tokens"] > c["context_window"]:
+            raise ValueError(f"Input is {n:,} tokens; configured context limit reached. Use context switches or app.settings(...).")
+        if self.pause:
+            return None
+        print(terminal_style("94") + f"Input {n:,} tokens; tier={c['service_tier']}." + terminal_style("0"), flush=True)
+        return n
+
+    def command(self, script, group):
+        s, c = self.session, self.session.config
+        print(terminal_style("38;2;180;190;240") + "\n$ " + script + terminal_style("0"), flush=True)
+        started = time.monotonic()
+        with TemporaryDirectory() as temp:
+            cwd_file = Path(temp) / "cwd"
+            environment = {k: v for k, v in os.environ.items() if not k.startswith("OPENAI_")}
+            environment["CWD_FILE"] = str(cwd_file)
+            script = "trap '{ pwd -P > \"$CWD_FILE\"; } 2>/dev/null' EXIT\n" + script
+            process = subprocess.Popen(
+                ["bash", "-c", script], cwd=s.state["cwd"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                env=environment,
+                start_new_session=True,
+            )
+            interrupted = timed_out = False
+            try:
+                raw, _ = process.communicate(timeout=c["bash_timeout"])
+                code = process.returncode
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as error:
+                interrupted = isinstance(error, KeyboardInterrupt)
+                timed_out = not interrupted
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                raw, _ = process.communicate()
+                code = 130 if interrupted else 124
+            finally:
+                if cwd_file.exists():
+                    try:
+                        saved = cwd_file.read_bytes().decode("utf-8").removesuffix("\n")
+                    except UnicodeDecodeError:
+                        saved = ""
+                        print("[cwd unchanged: directory name is not UTF-8.]", flush=True)
+                    if saved and saved != s.state["cwd"] and Path(saved).is_dir():
+                        with s.state_lock:
+                            s.state["cwd"] = saved
+                            s.save()
+        projected = re.sub(
+            rb"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}",
+            b"[inline image omitted; original in this group's raw_output]", raw)
+        limit = c["observation_bytes"]
+        clipped = len(projected) > limit
+        if clipped or projected != raw:
+            with s.state_lock:
+                group["raw_output"] = raw.decode("utf-8", errors="replace")
+        if clipped:
+            head = limit // 2
+            tail = limit - head
+            text = projected[:head].decode("utf-8", errors="ignore")
+            text += f"\n[Middle omitted. Full text: {s.state_path}, group {group['id']}, raw_output.]\n"
+            text += projected[-tail:].decode("utf-8", errors="ignore")
+        else:
+            text = projected.decode("utf-8", errors="replace")
+        result = {"recorded_at": now(), "exit": code, "timed_out": timed_out, "interrupted": interrupted,
+                  "seconds": time.monotonic() - started, "output": text}
+        print(terminal_style("38;2;150;170;190") + text + terminal_style("0"), end="" if text.endswith("\n") else "\n")
+        print(terminal_style("94") + f"[exit {code}; {result['seconds']:.3f}s]" + terminal_style("0"), flush=True)
+        return result
+
+    def record_git(self, event, group=None, push=False, required=False, force=False, *, already_saved=False):
+        """Commit this session and its graph. A failed push leaves the local commit intact."""
+        s = self.session
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+            env.pop(key, None)
+
+        def git(cwd, *args, missing_ok=False):
+            proc = subprocess.Popen(
+                ["git", "--literal-pathspecs", "-C", str(cwd), *args],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                env=env, text=True, encoding="utf-8", errors="replace", start_new_session=True)
+            try:
+                out, err = proc.communicate(timeout=60)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                proc.communicate()
+                raise
+            if proc.returncode:
+                if missing_ok:
+                    return ""
+                raise RuntimeError((err or out).strip() or f"git {args[0]} exited {proc.returncode}")
+            return out.rstrip("\n")
+
+        local_ok, stage = False, "GIT"
+        try:
+            with s.state_lock:
+                if not already_saved:
+                    s.save()
+                if not s.config["git_enabled"]:
+                    if event == "manual":
+                        print("Git is off. No commit or push.")
+                    return None
+                # Bash may be working in a different repository.
+                root = Path(git(s.path, "rev-parse", "--show-toplevel")).resolve()
+                relative = s.state_path.resolve().relative_to(root).as_posix()
+                paths = [relative]
+                if (s.path / "context_edges.tsv").exists():
+                    paths.append((s.path / "context_edges.tsv").relative_to(root).as_posix())
+                common = (root / git(root, "rev-parse", "--git-common-dir")).resolve()
+                # Knight consoles share this lock for local commits, not for pushes.
+                with (common / "console-record.lock").open("a") as lock:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                    branch = git(root, "symbolic-ref", "--quiet", "HEAD")
+                    expected = {p: git(root, "hash-object", "--no-filters", "--", p) for p in paths}
+                    previous = {p: git(root, "rev-parse", "--verify", "HEAD:" + p, missing_ok=True) for p in paths}
+                    detail = f"{event} | after-call {s.state['calls']}"
+                    if group is not None:
+                        flags = ",".join(group_flags(group)) or "text"
+                        detail = (f"{event} call {group.get('call', '?')} group {group['id']}"
+                                  f" | api={group.get('status', 'unreturned')} {flags}")
+                    subject = f"{s.path.name} {s.state['id']} | {detail}"
+                    body = (f"Session: {relative}\nSession-ID: {s.state['id']}\n"
+                            f"Event: {event}\nCall counter: {s.state['calls']}\n"
+                            f"Model: {s.config['model']}\nEffort: {s.config['effort']}\n")
+                    if group is not None:
+                        body += f"Group: {group['id']}\n"
+                    if expected != previous or force:
+                        git(root, "add", "-f", "--", *paths)
+                        git(root, "commit", "--only", "--allow-empty", "--cleanup=verbatim",
+                            "-m", subject[:180], "-m", body, "--", *paths)
+                    head = git(root, "rev-parse", "HEAD")
+                    if any(git(root, "rev-parse", head + ":" + p) != value for p, value in expected.items()):
+                        raise RuntimeError("Committed session or graph differs from saved bytes; check Git filters/hooks.")
+                    if git(root, "symbolic-ref", "--quiet", "HEAD") != branch:
+                        raise RuntimeError("Branch changed during recording; no automatic push attempted.")
+                    local_ok = True
+            verb = "committed" if expected != previous or force else "already recorded"
+            print(terminal_style("94") + f"GIT  {head[:12]} | {verb} | {detail}" + terminal_style("0"), flush=True)
+            if push and event != "manual" and not s.config.get("auto_push", True):
+                print(terminal_style("94") + "SYNC push skipped; auto_push off; local commit retained" + terminal_style("0"), flush=True)
+                return True
+            if push:
+                stage = "SYNC"
+                upstream = git(root, "for-each-ref",
+                    "--format=%(upstream:remotename)%00%(upstream:remoteref)", branch).split("\0")
+                if (len(upstream) != 2 or not upstream[0] or upstream[0] == "."
+                        or not upstream[1].startswith("refs/heads/")):
+                    raise RuntimeError("No remote upstream for this branch; set its upstream, then app.record_git('manual', push=True).")
+                remote, ref = upstream
+                print(terminal_style("94") + f"SYNC {head[:12]} -> {remote}/{ref.removeprefix('refs/heads/')} ..." + terminal_style("0"), flush=True)
+                # Another console may have moved HEAD. Push the commit we recorded.
+                git(root, "push", "--porcelain", "--no-follow-tags", "--recurse-submodules=no",
+                    "--", remote, f"{head}:{ref}")
+                print(terminal_style("94") + f"SYNC pushed through {head[:12]}" + terminal_style("0"), flush=True)
+            return True
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyboardInterrupt) as error:
+            reason = "interrupted" if isinstance(error, KeyboardInterrupt) else str(error)
+            state = "PUSH NOT CONFIRMED; local commit retained" if local_ok else "RECORDING NOT CONFIRMED"
+            print(terminal_style("1;38;2;255;112;112") + f"{stage} {state}\n{reason}" + terminal_style("0"), flush=True)
+            if required and not local_ok:
+                raise ValueError("Edit cancelled: Git checkpoint failed; groups unchanged.") from None
+            if isinstance(error, KeyboardInterrupt):
+                raise
+            return False
+
+    def input_snapshot(self, mode, remaining):
+        body = self.body(mode, remaining)
+        return body, tuple(self.session.input_groups), context_selection(self.session.state)
+
+    def one(self, mode="CHAT", remaining=1):
+        session = self.session
+        self.busy, self.pause = True, False
+        group = None
+        saved = False
+        try:
+            with session.state_lock:
+                settings = dict(session.config)
+                body, input_groups, selection = self.input_snapshot(mode, remaining)
+                image_calls = {item["call_id"] for item in body["input"]
+                               if item.get("type") == "function_call_output"
+                               and isinstance(item.get("output"), list)
+                               and any(part.get("type") == "input_image" for part in item["output"])}
+                # Messages arriving during token counting belong after this response.
+                response_position = len(session.state["groups"])
+                reserved_group = session._new_group("request", [], mode)
+            try:
+                counted = self.preflight(body)
+                if counted is None or self.pause:
+                    return False
+                with session.state_lock:
+                    session.state["groups"].insert(response_position, reserved_group)
+                    group = reserved_group
+                    session.state["calls"] += 1
+                    number = session.state["calls"]
+                    group.update(call=number, mode=mode, model=settings["model"],
+                                 effort=settings["effort"], input_counted=counted,
+                                 requested_service_tier=body["service_tier"])
+                    session.state["pending"] = {"stage": "api", "group": group["id"]}
+                    session.save()
+            finally:
+                if group is None:
+                    with session.state_lock:
+                        # A later message may already have a saved ID. Never renumber it.
+                        if session.state["next_group_id"] == reserved_group["id"] + 1:
+                            session.state["next_group_id"] = reserved_group["id"]
+            print(terminal_style("94") + f"\n[{session.state['id']} api {number}; {'text' if mode == 'CHAT' else mode.lower()}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
+            started = time.monotonic()
+            with (session.path / "context_edges.tsv").open("a", encoding="utf-8") as graph:
+                if graph.tell() == 0:
+                    graph.write("source_entry\ttarget_entry\n")
+                for source_id in input_groups:
+                    graph.write(f"{source_id}\t{group['id']}\n")
+            with session.state_lock:
+                previous = session.state
+                session.state = dict(previous, previous_context=dict(selection, call=number))
+                try:
+                    session.save()
+                except BaseException:
+                    session.state = previous
+                    raise
+            final = self.api.generate(body)
+            with session.state_lock:
+                received_at = now()
+                session.state["previous_context"]["sent_at"] = self.api.sent_at
+                elapsed = time.monotonic() - started
+                group.update(response_id=final.get("id"), status=final.get("status"),
+                             usage=final.get("usage"), api_seconds=elapsed, service_tier=final.get("service_tier"))
+                if "input_transformations" in final:
+                    group["input_transformations"] = final["input_transformations"]
+                output = final.get("output", [])
+                complete = final.get("status") == "completed"
+                tools = [i for i in output if i.get("type") == "function_call"] if complete else []
+                tier_receipt = (f"tier requested={body['service_tier']} "
+                                f"served={final.get('service_tier') or '?'}")
+                group["received_at"] = received_at
+                if complete:
+                    group["items"].extend(output)
+                    if image_calls:
+                        seen = set(session.state.get("viewed_images", []))
+                        new = image_calls - seen
+                        if new:
+                            group["new_image_call_ids"] = sorted(new)
+                            session.state["viewed_images"] = sorted(seen | new)
+                else:
+                    group["partial_output"] = without_reasoning(output)
+                    message = "[Previous response incomplete or failed; no commands executed. Partial output is saved in this group.]\n"
+                    message += json.dumps({key: final.get(key) for key in ("status", "error", "incomplete_details")}, ensure_ascii=False)
+                    group["items"].append(input_message(message))
+                    print(message, flush=True)
+                session.state["pending"] = {"stage": "response", "group": group["id"]}
+                session.save()
+            text = "\n".join(visible_text(item) for item in output if item.get("type") == "message")
+            if text:
+                self.last_reply = f"[Reply from API {number}]\n{text}"
+                separator = "─ assistant ".ljust(shutil.get_terminal_size().columns, "─")
+                print(terminal_style("90") + f"\n{separator}\n" + terminal_style("97") + text + terminal_style("0"), flush=True)
+            usage = final.get("usage") or {}
+            details = usage.get("input_tokens_details") or {}
+            speeds = []
+            for key in ("input_tokens", "output_tokens"):
+                tokens = usage.get(key)
+                speeds.append(f"{tokens / elapsed:,.1f}" if type(tokens) is int and tokens >= 0 and elapsed > 0 else "?")
+            print(terminal_style("94") + f"[input={usage.get('input_tokens', '?')} output={usage.get('output_tokens', '?')}; "
+                  f"cached={details.get('cached_tokens', '?')} cache_write={details.get('cache_write_tokens', '?')}; "
+                  f"{elapsed:.1f}s; avg input={speeds[0]} output={speeds[1]} tokens/s; {tier_receipt}]" + terminal_style("0"))
+            print(terminal_style("94") + reasoning_report(body, final) + terminal_style("0"), flush=True)
+            permitted = complete and mode == "PULSE" and len(tools) == 1 and tools[0].get("name") == "bash"
+            keep_going = complete
+            for tool in tools:
+                result = "NOT EXECUTED: not a single permitted Bash call in a completed PULSE response."
+                if permitted and not self.pause:
+                    try:
+                        arguments = json.loads(tool["arguments"])
+                        script = arguments["command"]
+                        if set(arguments) != {"command"} or not isinstance(script, str) or not script.strip():
+                            raise ValueError("Expected one nonempty command string")
+                    except (ValueError, KeyError, TypeError) as error:
+                        result = f"NOT EXECUTED: invalid command arguments: {error}"
+                        keep_going = False
+                    else:
+                        with session.state_lock:
+                            session.state["pending"] = {"stage": "command", "group": group["id"]}
+                            session.save()
+                        outcome = self.command(script, group)
+                        result = command_output(outcome)
+                        keep_going = not outcome["interrupted"] and not outcome["timed_out"]
+                else:
+                    keep_going = False
+                    if self.pause:
+                        result = "NOT EXECUTED: human paused the batch."
+                with session.state_lock:
+                    group["items"].append({"type": "function_call_output",
+                                           "call_id": tool["call_id"], "output": result})
+                    session.save()
+            with session.state_lock:
+                session.state["pending"] = None
+                session.save()
+                saved = True
+            # A text reply uses one call without ending the run.
+            return keep_going and not self.pause
+        except (APIError, ValueError, OSError, EOFError, KeyboardInterrupt) as error:
+            message = "Interrupted locally" if isinstance(error, KeyboardInterrupt) else str(error)
+            text = f"{message}\nback in text; no automatic retry."
+            print("\n" + text)
+            with session.state_lock:
+                if group is None:
+                    group = session.group("notice", [])
+                group["error"] = message
+                group["items"].append(input_message(text))
+                session.recover_pending()
+                session.save()
+            return False
+        finally:
+            self.busy = self.pause = False
+            self.record_git("text" if mode == "CHAT" else mode.lower(), group=group, push=mode == "CHAT", already_saved=saved)
+
+    @with_state_lock
+    def receive(self, text, kind="human"):
+        if not text.strip():
+            return
+        s = self.session
+        previous = s.state
+        staged = dict(previous, groups=list(previous["groups"]))
+        s.state = staged
+        content = f"[Human message {now()}]\n{text}" if kind.startswith("human") else text
+        try:
+            group = s.group(kind, [input_message(content)])
+        except BaseException:
+            if s.state is staged:
+                s.state = previous
+            raise
+        colour = "38;2;230;196;120" if kind.startswith("human") else "38;2;110;195;180"
+        return terminal_style(colour) + f"\n[{kind} · group {group['id']}]\n{text}" + terminal_style("0")
+
+    def say(self, text, kind="human"):
+        display = self.receive(text, kind)
+        if display:
+            print(display, flush=True)
+
+    def load(self, path, human=False):
+        path = path.expanduser().resolve(strict=True)
+        text = path.read_text(encoding="utf-8")
+        if "\x00" in text:
+            raise ValueError("Text files only")
+        if human:
+            self.say(text, "human-file")
+        else:
+            self.session.group("reference", [input_message(f"[Reference loaded {now()}: {path}]\n{text}")], str(path))
+        print(f"Added {len(text):,} characters; no request yet.")
+
+    @with_state_lock
+    def show_context(self, json_output=False):
+        rows = context_rows(self.session.state)
+        if json_output:
+            print(json.dumps(rows, ensure_ascii=False, indent=2))
+            return
+        def field_size(row, name):
+            if name not in row["field_bytes"]:
+                return "-"
+            suffix = " off" if row[name.lower() + "_off"] else ""
+            return f"{row['field_bytes'][name]:,}{suffix}"
+
+        print("   ID kind           time         call     text B       cmd B       out B  reasoning     record        raw flags            preview")
+        for row in rows:
+            timestamp = (row["time"] or "?")[:16].replace("T", " ")
+            call = "-" if row["call"] is None else str(row["call"])
+            flags = ",".join(row["flags"]) or "-"
+            print(f"{row['id']:5d} {row['kind'][:14]:14s} {timestamp:16s} "
+                  f"{call:>5s} {row['content_bytes']:10,d} {field_size(row, 'Command'):>11} {field_size(row, 'Output'):>11} "
+                  f"{row['reasoning_bytes']:10,d} {row['record_bytes']:10,d} {row['raw_output_bytes']:10,d} {flags:16s} {row['preview']}")
+        print("text B=UTF-8 text if whole entry ON; cmd/out=saved field bytes (off excluded from text B). "
+              "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. All bytes, not tokens.")
+
+    def _edit_targets(self, ids, expected=None, expected_attributes=None):
+        s = self.session
+        if self.busy or s.state.get('pending'):
+            raise ValueError("Wait for the current call to finish")
+        selected = set(ids)
+        groups = {g['id']: g for g in s.state['groups'] if g['id'] in selected}
+        if not groups or len(groups) != len(selected):
+            raise ValueError("Choose existing entries")
+        if expected_attributes is not None and expected_attributes != s.state['attributes']:
+            raise ValueError("Names or switches changed; refresh")
+        if expected is not None:
+            for n, group in groups.items():
+                if expected.get(n) != payload_bytes(group):
+                    raise ValueError("Context changed; refresh")
+        return groups
+
+    # Change which entry contents Knight includes in model input.
+    @with_state_lock
+    def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False,
+                           field="Whole entry", *, action=None, tool_choice=None):
+        groups = self._edit_targets(ids, expected, expected_attributes)
+        off = off_by_field(self.session.state)
+        targets = None
+        selected = set(groups)
+        if tool_choice is not None:
+            selected, changes = self._tool_selection(groups, off, tool_choice)
+            if not selected:
+                return 0
+            changes.update(active)
+            label = 'tool fields ' + tool_choice
+            if 'entry' in changes:
+                label += ' + ON'
+        elif isinstance(active, dict):
+            if field != 'Whole entry' or not active.keys() <= {'entry', 'command', 'output'}:
+                raise ValueError("Use entry, command or output keys instead of field")
+            changes = active
+            label = 'context set' if 'entry' in changes else 'tool fields set'
+        else:
+            if field not in ('Whole entry', 'Command', 'Output'):
+                raise ValueError("Choose Whole entry, Command or Output")
+            key = 'entry' if field == 'Whole entry' else field.lower()
+            changes = {key: active}
+            label = 'context' if key == 'entry' else field
+            if type(active) is bool:
+                label += ' on' if active else ' off'
+            else:
+                label += ' set'
+
+        for key, value in changes.items():
+            hidden = off[key]
+            eligible = selected
+            if key != 'entry' and tool_choice is None:
+                eligible = selected & hidden
+                if value is not True:
+                    for n in selected - hidden:
+                        if any(switchable_paths(groups[n], key.title())):
+                            eligible.add(n)
+            if type(value) is bool:
+                on = eligible if value else set()
+            elif isinstance(value, set):
+                on = eligible & value
+            else:
+                raise ValueError("Use True, False or a set of IDs")
+            hidden.update(eligible - on)
+            hidden.difference_update(on)
+            if not isinstance(active, dict):
+                targets = eligible
+        count = self._save_switches(off, action or label, push, targets=targets)
+        return bool(count) if type(active) is bool else count
+
+    def set_tool_fields(self, ids, choice, *, enable=False, expected=None, expected_attributes=None, push=False):
+        if choice not in ("Command", "Output", "Swap", "Smaller") or type(enable) is not bool:
+            raise ValueError("Choose Command, Output, Swap or Smaller and a boolean enable")
+        desired = {'entry': True} if enable else {}
+        return self.set_context_active(ids, desired, expected, expected_attributes, push, tool_choice=choice)
+
+    def _tool_selection(self, groups, off, choice):
+        pairs = set()
+        desired = {'command': set(), 'output': set()}
+        for n, group in groups.items():
+            if group['kind'] != 'request':
+                continue
+            sizes = tool_sizes(group, switchable_only=True)
+            if len(sizes) != 2:
+                continue
+            if choice == 'Smaller':
+                command, output = sizes['Command'], sizes['Output']
+                if not command or not output or command == output:
+                    continue
+                keep = 'command' if command < output else 'output'
+                desired[keep].add(n)
+            pairs.add(n)
+        if choice == 'Swap':
+            desired['command'] = pairs - off['output']
+            desired['output'] = pairs - off['command']
+        elif choice in ('Command', 'Output'):
+            desired[choice.lower()] = pairs
+        return pairs, desired
+
+    def _save_switches(self, off, action, push, *, targets=None):
+        previous = self.session.state
+        before = off_by_field(previous)
+        old_off, new_off = before['entry'], off['entry']
+        whole = old_off ^ new_off
+        fields = (before['command'] ^ off['command']) | (before['output'] ^ off['output'])
+        changed = whole | fields
+        if not changed:
+            return 0
+        ids = changed if targets is None else targets
+        event = action + ' ' + compact_group_ids(sorted(ids))
+        updated = {field: sorted(ids) for field, ids in off.items()}
+        state = dict(previous, attributes=dict(previous['attributes'], off=updated))
+        if whole:
+            self.record_git('before ' + event, required=True, already_saved=True)
+            if previous.get("previous_context") is None:
+                update_context_changes(state, previous)
+            activity = dict(previous.get('context_activity', {}))
+            baseline = previous.get('previous_context', {}).get('activity', {})
+            stamp = now()
+            if activity.get('actions', 0) == baseline.get('actions', 0):
+                activity['first'] = stamp
+            activity.update(actions=activity.get('actions', 0) + 1,
+                            switches=activity.get('switches', 0) + len(whole), latest=stamp)
+            state['context_activity'] = activity
+            edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
+            state['switch_edits'] = previous.get('switch_edits', []) + [edit]
+        self._save_context_change(state, event, push)
+        return len(changed)
+
+    # Name entries for lookup without changing model input.
+    @with_state_lock
+    def name_entries(self, ids, name, *, expected=None, expected_attributes=None):
+        selected = self._edit_targets(ids, expected, expected_attributes)
+        previous = self.session.state
+        attributes = previous['attributes']
+        labels = attributes['labels'].copy()
+        name = name.strip()
+        for n in selected:
+            if name:
+                labels[str(n)] = name
+            else:
+                labels.pop(str(n), None)
+        if labels == attributes['labels']:
+            return False
+        state = dict(previous, attributes=dict(attributes, labels=labels))
+        self._save_context_change(state, 'name entries')
+        return True
+
+    def _save_context_change(self, state, event, push=False):
+        s = self.session
+        previous = s.state
+        s.state = state
+        try:
+            s.save()
+        except BaseException:
+            s.state = previous
+            raise
+        if self.record_git(event, push=push, already_saved=True) is False:
+            raise ValueError("Memory change saved; Git recording/sync is still due")
+
+    def status(self):
+        s, c = self.session, self.session.config
+        print(f"{s.path.name} | {s.state['id']} | {c['model']} | {c['effort']} | calls:{s.state['calls']} | tier:{c['service_tier']}\n"
+              f"{s.state_path}")
+
+    @with_state_lock
+    def settings(self, key, value):
+        config = dict(self.session.config)
+        if key not in DEFAULTS:
+            raise ValueError("Unknown setting; see session.config")
+        old = config[key]
+        if type(old) is int:
+            value = int(value)
+        if key == "service_tier":
+            value = value.lower()
+            value = "fast" if value == "priority" else value
+        config[key] = value
+        validate_settings(config)
+        self.session.state["settings"] = config
+        self.session.save()
+        self.api.timeout = config["api_timeout"]
+        print(f"{key} = {value}")
+
+    def run_pulses(self, count, suffix=""):
+        if type(count) is not int or count <= 0:
+            raise ValueError("Use a positive call count")
+        self.pulse_total = count
+        completed = False
+        try:
+            self.record_git(f"start run {count}" + suffix, push=True, force=True)
+            for left in range(count, 0, -1):
+                if not self.one("PULSE", left):
+                    break
+            else:
+                completed = True
+        finally:
+            self.finish_run(count, suffix, completed)
+        return completed
+
+    def finish_run(self, count, suffix, completed):
+        self.record_git(f"end run {count}" + suffix, push=True)
+        print("\nBatch finished." if completed else "\nBatch stopped.")
+
+    def close(self):
+        try:
+            self.record_git("quit", push=True)
+        finally:
+            self.session.close()
+
+    def repl(self):
+        from code import interact
+        self.status()
+        interact(banner="app.say('hello')  |  app.one()  |  app.run_pulses(2)  |  app.show_context()",
+                 local=dict(globals(), app=self, session=self.session))
+
+
+def main(session_class=Session, app_class=App):
+    parser = argparse.ArgumentParser(description="Saved conversations and Bash commands on Linux.")
+    parser.add_argument("--session", default=None, help="Saved name; omit for a new random name")
+    parser.add_argument("--list", action="store_true", help="List saved sessions")
+    args = parser.parse_args()
+    root = Path(os.environ.get("KNIGHT_HOME", str(Path.home() / ".local/share/knight"))).expanduser() / "sessions"
+    if args.list:
+        for path in sorted(root.glob("*/session.json")):
+            print(path.parent.name)
+        return
+    name = args.session if args.session is not None else uuid4().hex[:8]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        parser.error("Use letters, digits, underscores or hyphens for the session name")
+    os.umask(0o077)
+    try:
+        session = session_class(root / name)
+        app = app_class(session)
+        previous = signal.signal(signal.SIGINT, app.interrupt)
+        try:
+            app.repl()
+        finally:
+            signal.signal(signal.SIGINT, previous)
+            app.close()
+    except (ValueError, RuntimeError, OSError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+
+
+if __name__ == "__main__":
+    main()
