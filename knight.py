@@ -219,7 +219,7 @@ def input_application(owner):
 
 def load_context_files(owner, human=False, parent=None):
     if input_application(owner) is None:
-        print('Use app.load(Path("file")) for reference text; add human=True for your own message.')
+        print('Use agent.load(Path("file")) for reference text; add human=True for your own message.')
         return 0
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QFileDialog, QMessageBox
@@ -1325,15 +1325,15 @@ class PulseControl:
                 return {'ok': True, 'state': 'queued in memory'}
             if op in ('hold', 'resume'):
                 if self.pausing:
-                    return {'ok': False, 'error': 'Batch is ending; start another run first'}
+                    return {'ok': False, 'error': 'Run is ending; start another run first'}
                 holding = op == 'hold'
                 if self.holding != holding:
                     self.holding = holding
                     self.generation += 1
                 self.signal()
                 return {'ok': True, 'holding': holding,
-                        'note': 'hold before the next call; current work finishes' if holding else
-                                'continue remaining calls; no new allocation'}
+                        'note': 'hold before the next pulse; current work finishes' if holding else
+                                'continue remaining pulses; no new allocation'}
             if op == 'cancel':
                 previous, self.pending = self.pending, None
                 if previous is not None:
@@ -1367,11 +1367,11 @@ class PulseControl:
             if op == 'pulse_if_idle' and (
                     self.pausing or self.holding or self.running is not None or self.pending is not None
                     or guard != self.idle_guard()):
-                return {'ok': False, 'error': 'Idle guard changed or console is busy; no batch accepted'}
+                return {'ok': False, 'error': 'Idle guard changed or console is busy; no run accepted'}
             if self.pausing:
-                return {'ok': False, 'error': 'Current batch is ending; wait for it to finish'}
+                return {'ok': False, 'error': 'Current run is ending; wait for it to finish'}
             if self.pending is not None:
-                return {'ok': False, 'error': 'One batch is already queued; cancel it first', 'queued': self.pending}
+                return {'ok': False, 'error': 'One run is already queued; cancel it first', 'queued': self.pending}
             job = {'request_id': ident, 'count': count, 'received_at': core.now()}
             if guard is not None:
                 job['guard'] = dict(guard)
@@ -1431,7 +1431,7 @@ class PulseControl:
                     self.waiting = self.holding
                     if not self.holding:
                         if announced:
-                            print('RESUMED — remaining calls continue.', flush=True)
+                            print('RESUMED — remaining pulses continue.', flush=True)
                         return True
                 if not announced:
                     print('HELD — no API calls. Send your message, then resume the run.', flush=True)
@@ -1477,10 +1477,11 @@ class PulseControl:
         except FileNotFoundError:
             pass
         if pending:
-            print(f"Cancelled queued batch {pending['request_id']}; console control closed.", flush=True)
+            print(f"Cancelled queued run {pending['request_id']}; console control closed.", flush=True)
 
 
-class App(core.App):
+# Previously App(core.App).
+class Knight(core.Knight):
     wrapper = "knight.py"
 
     def __init__(self, session):
@@ -1491,7 +1492,8 @@ class App(core.App):
         self.session.receive_wire()
         return super().input_snapshot(mode, remaining)
 
-    def one(self, mode="CHAT", remaining=1):
+    # Previously app.one(mode, remaining).
+    def step(self, mode, remaining=1):
         if mode == "PULSE" and self.endpoint.running:
             done = self.pulse_total - remaining
             self.endpoint.progress(done, self.session.state['calls'])
@@ -1500,7 +1502,7 @@ class App(core.App):
             self.endpoint.progress(done + 1, self.session.state['calls'])
         self.receive_text()
         try:
-            return super().one(mode, remaining)
+            return super().step(mode, remaining)
         finally:
             self.receive_text()
 
@@ -1597,20 +1599,21 @@ class App(core.App):
         self._save_context_change(state, 'after ' + event, push)
         print('Deleted selection:', ', '.join(map(str, sorted(selected))))
 
-    def run_pulses(self, count, job=None):
-        if type(count) is not int or count <= 0:
-            raise ValueError("Use a positive call count")
+    # Previously app.run_pulses().
+    def run(self, pulses, job=None):
+        if type(pulses) is not int or pulses <= 0:
+            raise ValueError("Use a positive number of pulses")
         self.first_call = self.session.state['calls']
         if job is None:
             with self.endpoint.lock:
-                self.endpoint.running = dict(count=count, pulse=0, request_id='local')
+                self.endpoint.running = dict(count=pulses, pulse=0, request_id='local')
         suffix = '' if job is None else f" | human-control {job['request_id']}"
-        return super().run_pulses(count, suffix)
+        return super().run(pulses, suffix)
 
-    def finish_run(self, count, suffix, completed):
+    def finish_run(self, pulses, suffix, completed):
         calls = self.session.state['calls']
         self.endpoint.finish(calls, calls - self.first_call, 'finished' if completed else 'paused/error')
-        super().finish_run(count, suffix, completed)
+        super().finish_run(pulses, suffix, completed)
 
     def service(self):
         self.receive_text()
@@ -1618,7 +1621,7 @@ class App(core.App):
         if job is None:
             return
         try:
-            self.run_pulses(job['count'], job=job)
+            self.run(job['count'], job=job)
         except (ValueError, OSError, core.APIError) as error:
             print("Error:", error)
 
@@ -1645,7 +1648,7 @@ class App(core.App):
         self.api.require_key()
         actions = queue.Queue()
         closed, working = threading.Event(), threading.Event()
-        python = InteractiveConsole(dict(vars(core) | globals(), app=self, session=self.session))
+        python = InteractiveConsole(dict(vars(core) | globals(), agent=self, session=self.session))
 
         def read_input():
             bindings = KeyBindings()
@@ -1664,7 +1667,7 @@ class App(core.App):
             calls = Buffer(document=Document('10'), multiline=False)
             @bindings.add('f3')
             def reply(event):
-                actions.put(self.one)
+                actions.put(self.reply)
             @bindings.add('f5')
             def show_last_reply(event):
                 heading, newline, text = self.last_reply.partition("\n")
@@ -1681,10 +1684,10 @@ class App(core.App):
                     if count <= 0:
                         raise ValueError
                 except ValueError:
-                    print('Calls must be a positive integer.', flush=True)
+                    print('Pulses must be a positive integer.', flush=True)
                     event.app.layout.focus(calls)
                     return
-                actions.put(partial(self.run_pulses, count))
+                actions.put(partial(self.run, pulses=count))
             @bindings.add('tab')
             def switch_field(event):
                 event.app.layout.focus(prompt.default_buffer if event.app.layout.has_focus(calls) else calls)
@@ -1694,7 +1697,7 @@ class App(core.App):
 
             prompt = PromptSession(key_bindings=bindings)
             prompt.layout.current_window.style = "fg:#e6c478"
-            count_control = BufferControl(calls, input_processors=[BeforeInput('Next calls: ')])
+            count_control = BufferControl(calls, input_processors=[BeforeInput('Pulses: ')])
             def reply_text():
                 heading, newline, text = self.last_reply.partition("\n")
                 return [("fg:#ff7070", heading), ("", newline + text)]
@@ -1749,9 +1752,9 @@ class App(core.App):
                 state = 'working' if working.is_set() else 'ready'
                 with self.endpoint.lock:
                     run = self.endpoint.running
-                    progress = f"Run {run['pulse']}/{run['count']}" if run else state
+                    progress = f"Pulse {run['pulse']}/{run['count']}" if run else state
                 mode = "Python" if python_mode else "Text"
-                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | Tab calls | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
+                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | Tab pulses | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
 
             def wake(context):
                 while not context.input_is_ready():
@@ -1783,7 +1786,7 @@ class App(core.App):
                             if python_mode:
                                 actions.put(partial(python.push, line))
                             elif line.strip():
-                                self.say(line)
+                                self.record(line)
                         except EOFError:
                             break
                         except KeyboardInterrupt:
@@ -1801,7 +1804,7 @@ class App(core.App):
                     self.endpoint.handle({'session_id': self.session.state['id'], 'op': 'pause'})
 
         self.status()
-        print("F3 replies. Tab edits Calls; F4 runs them. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (app/session); Ctrl-D closes.", flush=True)
+        print("F3 replies. Tab edits Pulses; F4 starts a run. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (agent/session); Ctrl-D closes.", flush=True)
         threading.Thread(target=self.watch_input_tokens, args=(closed,),
                          name='knight-token-count', daemon=True).start()
         reader = threading.Thread(target=read_input, name='knight-terminal')
@@ -1832,7 +1835,7 @@ class App(core.App):
 
 
 def main():
-    core.main(Session, App)
+    core.main(Session, Knight)
 
 
 if __name__ == "__main__":

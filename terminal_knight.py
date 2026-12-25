@@ -938,7 +938,8 @@ class Session:
         self.lock.close()
 
 
-class App:
+# Previously app = App(session).
+class Knight:
     wrapper = "terminal_knight.py"
 
     def __init__(self, session):
@@ -955,22 +956,26 @@ class App:
         self.pause = True
         print("\nPause requested; Ctrl-C again interrupts the current operation.", flush=True)
 
+    def _pulse_position(self, remaining):
+        return f"{self.pulse_total - remaining + 1}/{self.pulse_total}"
+
     def control(self, mode, remaining, stamp=None):
         s = self.session
+        pulse = mode == "PULSE"
         return input_message(HUD_TEMPLATE.format(
             agent_id=s.state["id"], wrapper=self.wrapper,
-            mode="text" if mode == "CHAT" else mode.lower(),
-            response="text" if mode == "CHAT" else "bash tool or text",
-            task="reply" if mode == "CHAT" else "execute a ∈ A_OBSERVE ∪ A_ACT",
-            action_number="-" if mode == "CHAT" else f"{self.pulse_total - remaining + 1}/{self.pulse_total}",
-            actions_remaining_after_this=0 if mode == "CHAT" else remaining - 1,
+            mode="pulse" if pulse else "text",
+            response="bash tool or text" if pulse else "text",
+            task="execute a ∈ A_OBSERVE ∪ A_ACT" if pulse else "reply",
+            action_number=self._pulse_position(remaining) if pulse else "-",
+            actions_remaining_after_this=remaining - 1 if pulse else 0,
             model=s.config["model"], effort=s.config["effort"],
             host=platform.node(), os=platform.system(), arch=platform.machine(),
             cwd=s.state["cwd"], session=str(s.path), timestamp=stamp or now(),
         ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. After the first call with an image, Knight keeps sending it until the next user-role message. Saved copies remain.", "developer")
 
     @with_state_lock
-    def body(self, mode="CHAT", remaining=1):
+    def body(self, mode="TEXT", remaining=1):
         c = self.session.config
         state = self.session.state
         history = self.session.context()
@@ -986,7 +991,7 @@ class App:
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
             "instructions": "\n".join(visible_text(item) for item in status),
-            "tool_choice": "none" if mode == "CHAT" else "auto",
+            "tool_choice": "auto" if mode == "PULSE" else "none",
             "parallel_tool_calls": False,
             "reasoning": {"effort": c["effort"], "context": c["reasoning_context"]},
             "store": False, "truncation": "disabled", "service_tier": c["service_tier"],
@@ -999,7 +1004,7 @@ class App:
     def count_input(self, body):
         size = len(payload_bytes(dict(body, stream=True)))
         if size > self.session.config["active_input_bytes"]:
-            raise ValueError(f"Request is {size:,} bytes; active_input_bytes limit is {self.session.config['active_input_bytes']:,} bytes (not tokens). Use context switches or app.settings(...).")
+            raise ValueError(f"Request is {size:,} bytes; active_input_bytes limit is {self.session.config['active_input_bytes']:,} bytes (not tokens). Use context switches or agent.settings(...).")
         total = self.api.count(body)
         self.token_status = f"Input tokens: {total:,} (request)"
         return total
@@ -1008,7 +1013,7 @@ class App:
         c = self.session.config
         n = self.count_input(body)
         if n > c["active_input_tokens"] or n + c["max_output_tokens"] > c["context_window"]:
-            raise ValueError(f"Input is {n:,} tokens; configured context limit reached. Use context switches or app.settings(...).")
+            raise ValueError(f"Input is {n:,} tokens; configured context limit reached. Use context switches or agent.settings(...).")
         if self.pause:
             return None
         print(terminal_style("94") + f"Input {n:,} tokens; tier={c['service_tier']}." + terminal_style("0"), flush=True)
@@ -1156,7 +1161,7 @@ class App:
                     "--format=%(upstream:remotename)%00%(upstream:remoteref)", branch).split("\0")
                 if (len(upstream) != 2 or not upstream[0] or upstream[0] == "."
                         or not upstream[1].startswith("refs/heads/")):
-                    raise RuntimeError("No remote upstream for this branch; set its upstream, then app.record_git('manual', push=True).")
+                    raise RuntimeError("No remote upstream for this branch; set its upstream, then agent.record_git('manual', push=True).")
                 remote, ref = upstream
                 print(terminal_style("94") + f"SYNC {head[:12]} -> {remote}/{ref.removeprefix('refs/heads/')} ..." + terminal_style("0"), flush=True)
                 # Another console may have moved HEAD. Push the commit we recorded.
@@ -1178,7 +1183,14 @@ class App:
         body = self.body(mode, remaining)
         return body, tuple(self.session.input_groups), context_selection(self.session.state)
 
-    def one(self, mode="CHAT", remaining=1):
+    # Previously app.one() for text.
+    def reply(self):
+        return self.step("TEXT")
+
+    # Previously app.one(mode, remaining).
+    def step(self, mode, remaining=1):
+        if mode not in ("TEXT", "PULSE"):
+            raise ValueError("Use TEXT or PULSE")
         session = self.session
         self.busy, self.pause = True, False
         group = None
@@ -1214,7 +1226,8 @@ class App:
                         # A later message may already have a saved ID. Never renumber it.
                         if session.state["next_group_id"] == reserved_group["id"] + 1:
                             session.state["next_group_id"] = reserved_group["id"]
-            print(terminal_style("94") + f"\n[{session.state['id']} api {number}; {'text' if mode == 'CHAT' else mode.lower()}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
+            label = f"Pulse {self._pulse_position(remaining)}" if mode == "PULSE" else "text"
+            print(terminal_style("94") + f"\n[{session.state['id']} api {number}; {label}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
             started = time.monotonic()
             with (session.path / "context_edges.tsv").open("a", encoding="utf-8") as graph:
                 if graph.tell() == 0:
@@ -1298,7 +1311,7 @@ class App:
                 else:
                     keep_going = False
                     if self.pause:
-                        result = "NOT EXECUTED: human paused the batch."
+                        result = "NOT EXECUTED: human paused the run."
                 with session.state_lock:
                     group["items"].append({"type": "function_call_output",
                                            "call_id": tool["call_id"], "output": result})
@@ -1323,7 +1336,7 @@ class App:
             return False
         finally:
             self.busy = self.pause = False
-            self.record_git("text" if mode == "CHAT" else mode.lower(), group=group, push=mode == "CHAT", already_saved=saved)
+            self.record_git(mode.lower(), group=group, push=mode == "TEXT", already_saved=saved)
 
     @with_state_lock
     def receive(self, text, kind="human"):
@@ -1343,7 +1356,8 @@ class App:
         colour = "38;2;230;196;120" if kind.startswith("human") else "38;2;110;195;180"
         return terminal_style(colour) + f"\n[{kind} · group {group['id']}]\n{text}" + terminal_style("0")
 
-    def say(self, text, kind="human"):
+    # Previously app.say().
+    def record(self, text, kind="human"):
         display = self.receive(text, kind)
         if display:
             print(display, flush=True)
@@ -1354,7 +1368,7 @@ class App:
         if "\x00" in text:
             raise ValueError("Text files only")
         if human:
-            self.say(text, "human-file")
+            self.record(text, "human-file")
         else:
             self.session.group("reference", [input_message(f"[Reference loaded {now()}: {path}]\n{text}")], str(path))
         print(f"Added {len(text):,} characters; no request yet.")
@@ -1565,25 +1579,26 @@ class App:
         self.api.timeout = config["api_timeout"]
         print(f"{key} = {value}")
 
-    def run_pulses(self, count, suffix=""):
-        if type(count) is not int or count <= 0:
-            raise ValueError("Use a positive call count")
-        self.pulse_total = count
+    # Previously app.run_pulses().
+    def run(self, pulses, suffix=""):
+        if type(pulses) is not int or pulses <= 0:
+            raise ValueError("Use a positive number of pulses")
+        self.pulse_total = pulses
         completed = False
         try:
-            self.record_git(f"start run {count}" + suffix, push=True, force=True)
-            for left in range(count, 0, -1):
-                if not self.one("PULSE", left):
+            self.record_git(f"start run {pulses}" + suffix, push=True, force=True)
+            for left in range(pulses, 0, -1):
+                if not self.step("PULSE", left):
                     break
             else:
                 completed = True
         finally:
-            self.finish_run(count, suffix, completed)
+            self.finish_run(pulses, suffix, completed)
         return completed
 
-    def finish_run(self, count, suffix, completed):
-        self.record_git(f"end run {count}" + suffix, push=True)
-        print("\nBatch finished." if completed else "\nBatch stopped.")
+    def finish_run(self, pulses, suffix, completed):
+        self.record_git(f"end run {pulses}" + suffix, push=True)
+        print("\nRun finished." if completed else "\nRun stopped.")
 
     def close(self):
         try:
@@ -1594,11 +1609,11 @@ class App:
     def repl(self):
         from code import interact
         self.status()
-        interact(banner="app.say('hello')  |  app.one()  |  app.run_pulses(2)  |  app.show_context()",
-                 local=dict(globals(), app=self, session=self.session))
+        interact(banner='agent.record("hello")  |  agent.reply()  |  agent.run(pulses=5)  |  agent.show_context()',
+                 local=dict(globals(), agent=self, session=self.session))
 
 
-def main(session_class=Session, app_class=App):
+def main(session_class=Session, agent_class=Knight):
     parser = argparse.ArgumentParser(description="Saved conversations and Bash commands on Linux.")
     parser.add_argument("--session", default=None, help="Saved name; omit for a new random name")
     parser.add_argument("--list", action="store_true", help="List saved sessions")
@@ -1614,13 +1629,13 @@ def main(session_class=Session, app_class=App):
     os.umask(0o077)
     try:
         session = session_class(root / name)
-        app = app_class(session)
-        previous = signal.signal(signal.SIGINT, app.interrupt)
+        agent = agent_class(session)
+        previous = signal.signal(signal.SIGINT, agent.interrupt)
         try:
-            app.repl()
+            agent.repl()
         finally:
             signal.signal(signal.SIGINT, previous)
-            app.close()
+            agent.close()
     except (ValueError, RuntimeError, OSError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
 

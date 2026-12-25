@@ -263,18 +263,18 @@ if you already exported it. Run the same command another day to resume `first`.
 Use `.venv/bin/python -B knight.py --list` to list your sessions.
 
 - **Enter** saves what you typed. **F3** asks for a text response.
-- **Tab** selects the Calls field; **F4** runs that many tool-using pulses.
+- **Tab** selects the Pulses field; **F4** starts a run. Each pulse lets the model return text or a Bash command.
 - **F5** shows the last reply, **F6** opens context, **F7** adds files.
 - **F8** switches between message entry and Python. **Ctrl-D** on an empty input closes Knight.
 
 Before the first response, choose a model, reasoning effort and request limits
-supported by your API account. In F8, `app` and `session` are live Python
+supported by your API account. In F8, `agent` and `session` are live Python
 objects. `session.config` shows your settings. For example, set the model and
 show the selection shape to the model with a Python boolean:
 
 ```python
-app.settings("model", "YOUR_MODEL_ID")
-app.settings("input_shape", True)
+agent.settings("model", "YOUR_MODEL_ID")
+agent.settings("input_shape", True)
 ```
 
 Press F8 again to return to message entry. Shell commands run with the Unix
@@ -288,11 +288,19 @@ For a Python prompt without the GUI or Wire, close Knight and open the same sess
 python3 -B terminal_knight.py --session first
 ```
 
-Try `app.show_context()` or `app.body()["input"]`. `app.one()` asks for text;
-`app.run_pulses(2)` allows two model calls with Bash. Ctrl-D closes the session.
+In either Python prompt (Terminal Knight or F8):
+
+```python
+agent.record("hello")  # Save a human message without calling the model.
+agent.reply()          # Ask for text only.
+agent.run(pulses=5)    # Allow up to five model calls with Bash.
+```
+
+`agent.show_context()` lists entries. `agent.body()["input"]` shows the selected history.
+Ctrl-D closes the session.
 
 Both consoles share `session.json`. New sessions here use local Git commits.
-`app.settings("git_enabled", False)` disables Git checkpoints, including before deletion.
+`agent.settings("git_enabled", False)` disables Git checkpoints, including before deletion.
 `auto_push` defaults to `False` here. A push from any session pushes the branch, not just that session.
 
 ## What goes into each model call
