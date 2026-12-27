@@ -229,10 +229,10 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-### Give your sessions their own local Git history
+### Give your logs their own Git history
 
 The checkout above holds Knight’s **source code**. This second repository holds
-**your sessions**. When you switch an entry off and back on, the local commits
+**your conversation logs**. When you switch an entry off and back on, the local commits
 record each change. You can look back at which entries were selected at an
 earlier point in a run.
 
@@ -252,7 +252,7 @@ you start a new shell; Knight finds the default location on its own.
 
 ## Run Knight
 
-From the `knight` checkout, start your first session:
+From the `knight` checkout, create a log named `first`:
 
 ```bash
 .venv/bin/python -B knight.py --session first
@@ -260,14 +260,14 @@ From the `knight` checkout, start your first session:
 
 Knight prompts for your API key without displaying it, or reads `OPENAI_API_KEY`
 if you already exported it. Run the same command another day to resume `first`.
-Use `.venv/bin/python -B knight.py --list` to list your sessions.
+Use `.venv/bin/python -B knight.py --list` to list log names.
 
 - **Enter** saves what you typed. **F3** asks for a text response.
 - **Tab** selects the Pulses field; **F4** starts a run. Each pulse lets the model return text or a Bash command.
 - **F5** shows the last reply, **F6** opens context, **F7** adds files.
 - **F8** switches between message entry and Python. **Ctrl-D** on an empty input closes Knight.
 
-Before the first response, choose a model, reasoning effort and request limits
+Before sending text to OpenAI, choose a model, reasoning effort and token limits
 supported by your API account. In F8, `agent` and `session` are live Python
 objects. `session.config` shows your settings. For example, set the model and
 show the selection shape to the model with a Python boolean:
@@ -278,11 +278,11 @@ agent.settings("input_shape", True)
 ```
 
 Press F8 again to return to message entry. Shell commands run with the Unix
-permissions of whoever launched Knight; model requests use that user’s API account.
+permissions of whoever launched Knight; Knight sends input to OpenAI using your API key.
 
 ### Terminal Knight
 
-For a Python prompt without the GUI or Wire, close Knight and open the same session:
+For a Python prompt without the GUI or Wire, close Knight and open the same log:
 
 ```bash
 python3 -B terminal_knight.py --session first
@@ -293,17 +293,17 @@ In either Python prompt (Terminal Knight or F8):
 ```python
 agent.record("hello")  # Save a human message without calling the model.
 agent.reply()          # Ask for text only.
-agent.run(pulses=5)    # Allow up to five model calls with Bash.
+agent.run(pulses=5)    # Run five pulses. The model can return text or a Bash command.
 ```
 
 `agent.show_context()` lists entries. `agent.body()["input"]` shows the selected history.
-Ctrl-D closes the session.
+Ctrl-D exits Knight.
 
-Both consoles share `session.json`. New sessions here use local Git commits.
+Both consoles share `session.json`. Knight records new logs in local Git commits.
 `agent.settings("git_enabled", False)` disables Git checkpoints, including before deletion.
-`auto_push` defaults to `False` here. A push from any session pushes the branch, not just that session.
+`auto_push` defaults to `False` here. A push sends the branch, including commits for other logs.
 
-## What goes into each model call
+## What Knight sends to OpenAI
 
 Knight sends the selected history in `input` and the current HUD in `instructions`.
 Switch an entry off and the model sees a marker in its place. The entry stays in
