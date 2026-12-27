@@ -300,7 +300,7 @@ def context_sections(group, with_targets=False):
                 if isinstance(output, list):
                     for part_index, part in enumerate(output):
                         if part.get("type") == "input_image" and "image_url" in part:
-                            add(label + "Image stored with this result", "", False,
+                            add(label + f"Image stored · call_id: {item.get('call_id', '?')}", "", False,
                                 base + ("output", part_index, "image_url"))
                         elif part.get("type") == "input_text" and part.get("text") == IMAGE_REMOVED:
                             add(label + IMAGE_REMOVED, "", False)

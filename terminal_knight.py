@@ -47,7 +47,6 @@ DEFAULTS = {
 
 # The current HUD goes in instructions, not in the saved history.
 HUD_TEMPLATE = """================ STATUS ================
-An action is a Bash command.
 agent_id:{agent_id} | wrapper:{wrapper}
 mode:{mode}
 allowed_model_output:{response}
@@ -407,8 +406,8 @@ def off_group_runs(groups, off_groups=()):
 
 
 def off_group_items(ids):
-    word = 'group' if len(ids) == 1 else 'groups'
-    return [input_message(f"[Memory off: {word} {compact_group_ids(ids)}]", 'developer')]
+    word = 'Group' if len(ids) == 1 else 'Groups'
+    return [input_message(f"[{word} {compact_group_ids(ids)} OFF]", 'developer')]
 
 
 def rounded_bash_result(text):
@@ -419,7 +418,7 @@ def rounded_bash_result(text):
         return text
     if isinstance(result, dict) and "exit" in result and "output" in result and isinstance(result.get("seconds"), float):
         result["seconds"] = round(result["seconds"], 3)
-        return json.dumps(result, ensure_ascii=False)
+        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     return text
 
 
@@ -562,25 +561,20 @@ def group_preview(group, off, limit=110):
     items = group_items(group, off)
     if group.get("kind") == "request":
         for item in items:
-            if item.get("type") != "function_call":
-                continue
-            try:
-                command = json.loads(item.get("arguments", "{}"))["command"]
-            except (json.JSONDecodeError, KeyError, TypeError):
-                command = item.get("arguments", "")
-            first = next((line.strip() for line in str(command).splitlines()
-                          if line.strip()), "")
-            if first:
-                return ("$ " + first)[:limit]
-        for item in items:
             if item.get("type") == "message" and item.get("role") == "assistant":
                 text = " ".join(visible_text(item).split())
                 if text:
                     return text[:limit]
+        for item in items:
+            if item.get("type") == "function_call":
+                command = tool_value(item)[0]
+                return ("$ " + " ".join(command.split()))[:limit]
         if group.get("error"):
             return ("error: " + str(group["error"]))[:limit]
         return "[no visible assistant text]"
     text = " ".join(visible_text(item) for item in items)
+    if group.get("kind") == "human" and text.startswith("[Human message "):
+        text = text.partition("\n")[2] or text
     return " ".join(text.split())[:limit]
 
 
@@ -794,17 +788,19 @@ def input_shape_items(state):
     call = state['calls'] + 1
     previous = state.get('previous_context', {})
     lines = [
-        f"Model call {call} in this session | Knight created the session at {state.get('created_at', '?')}",
-        f"Saved entries ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} | "
-        f"Deletion markers ON: {len(set(selection['markers']) - off)}/{len(selection['markers'])}",
+        f"Model call {call} | Knight created this session at {state.get('created_at', '?')}",
+        f"Saved switches ON: {len(set(selection['entries']) - off)}/{len(selection['entries'])} whole entries | "
+        f"{len(set(selection['markers']) - off)}/{len(selection['markers'])} deletion markers",
     ]
+    if not state['settings'].get('input_markers', True):
+        lines.append("Knight omits whole-entry OFF markers and deletion markers from model input.")
     difference = context_difference(state, selection)
     if difference is not None:
         lines += [
-            "Changes in which saved context entries Knight included in the model input, "
-            f"call {previous['call']} -> call {call}:",
-            f"  Whole entries and deletion markers: OFF -> ON: {len(difference['on'])} | ON -> OFF: {len(difference['off'])}",
-            f"  Log entries added: {difference['new']} | deleted: {difference['deleted']}",
+            "Whole entries and deletion markers saved at both calls:",
+            f"  ON at call {previous['call']}, OFF at call {call}: {len(difference['off'])}",
+            f"  OFF at call {previous['call']}, ON at call {call}: {len(difference['on'])}",
+            f"Entries added: {difference['new']} | deleted: {difference['deleted']}",
         ]
     activity = selection['activity']
     baseline = previous.get('activity', {})
@@ -830,9 +826,10 @@ def shape_display(rows):
         "Saved entries, oldest first. Read across, then down. Row labels: first..last group IDs.",
         "| ON   - OFF   [.] 1–9 deleted IDs   [..] 10–99   [...] 100–999 …   [?] unknown count",
     ]
+    width = len(str(rows[-1][-1][0])) if rows else 0
     for row in rows:
         marks = ''.join(token for _, token in row)
-        lines.append(f"{row[0][0]:>6}..{row[-1][0]:<6}  {marks}")
+        lines.append(f"{row[0][0]:>{width}}..{row[-1][0]:<{width}} {marks}")
     if not rows:
         lines.append("(no saved entries)")
     return '\n'.join(lines)
@@ -1379,22 +1376,24 @@ class Knight:
         if json_output:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return
-        def field_size(row, name):
-            if name not in row["field_bytes"]:
-                return "-"
-            suffix = " off" if row[name.lower() + "_off"] else ""
-            return f"{row['field_bytes'][name]:,}{suffix}"
-
-        print("   ID kind           time         call     text B       cmd B       out B  reasoning     record        raw flags            preview")
+        print("ECO = Entry, Command, Output: 1 ON, 0 OFF, - absent. Sizes in bytes.")
+        columns = "{:>5} {:3} {:9} {:16} {:>5} {:>8} {:>7} {:>7} {:>9} {:>9} {:>8} {:12} {}"
+        print(columns.format("ID", "ECO", "kind", "time", "call", "text", "cmd", "out",
+                             "reasoning", "record", "raw", "flags", "preview"))
         for row in rows:
+            fields = row["field_bytes"]
+            entry = int(row["context_active"])
+            command = int(not row["command_off"]) if "Command" in fields else "-"
+            output = int(not row["output_off"]) if "Output" in fields else "-"
+            eco = f"{entry}{command}{output}"
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
-            call = "-" if row["call"] is None else str(row["call"])
-            flags = ",".join(row["flags"]) or "-"
-            print(f"{row['id']:5d} {row['kind'][:14]:14s} {timestamp:16s} "
-                  f"{call:>5s} {row['content_bytes']:10,d} {field_size(row, 'Command'):>11} {field_size(row, 'Output'):>11} "
-                  f"{row['reasoning_bytes']:10,d} {row['record_bytes']:10,d} {row['raw_output_bytes']:10,d} {flags:16s} {row['preview']}")
-        print("text B=UTF-8 text if whole entry ON; cmd/out=saved field bytes (off excluded from text B). "
-              "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. All bytes, not tokens.")
+            label = f"[{row['label']}] " if row["label"] else ""
+            print(columns.format(row["id"], eco, row["kind"], timestamp, row["call"] or "-",
+                                 row["content_bytes"], fields.get("Command", "-"), fields.get("Output", "-"),
+                                 row["reasoning_bytes"], row["record_bytes"], row["raw_output_bytes"],
+                                 ",".join(row["flags"]) or "-", label + row["preview"]))
+        print("text=UTF-8 if entry ON, excluding OFF fields; cmd/out=saved sizes. "
+              "reasoning=outgoing reasoning JSON; record=saved group JSON; raw=archived output. Bytes, not tokens.")
 
     def _edit_targets(self, ids, expected=None, expected_attributes=None):
         s = self.session
