@@ -317,7 +317,7 @@ def context_sections(group, with_targets=False):
             add(label + f"{nontext} non-text parts stored", "", True)
     if group.get("kind") == "request" and core.response_datetime(group.get("received_at")) is not None:
         info = group["received_at"]
-        for key, label in (("requested_service_tier", "Tier requested"), ("service_tier", "Tier served")):
+        for key, label in (("requested_service_tier", "Tier selected"), ("service_tier", "Tier served")):
             if group.get(key) is not None:
                 info += f"\n{label}: {group[key]}"
         add("Response received", info, False)
@@ -1345,12 +1345,12 @@ class PulseControl:
                 self.generation += 1
                 self.signal()
                 return {'ok': True, 'cancelled': previous,
-                        'pause': 'after current model call and its command finish'}
+                        'pause': 'after Knight receives the model response and finishes any command'}
             if op not in ('pulse', 'pulse_if_idle'):
                 return {'ok': False, 'error': 'Use text, status, pulse, pulse_if_idle, hold, resume, cancel or pause'}
             count, ident = request.get('count'), request.get('request_id')
             if type(count) is not int or count <= 0 or not isinstance(ident, str) or not re.fullmatch(r'[0-9a-f]{32}', ident):
-                return {'ok': False, 'error': 'Expected positive integer count and a request ID'}
+                return {'ok': False, 'error': 'Expected a positive pulse count and a control ID'}
             guard = request.get('guard') if op == 'pulse_if_idle' else None
             if op == 'pulse_if_idle' and (
                     not isinstance(guard, dict) or set(guard) != {'instance', 'generation', 'calls'}
@@ -1361,7 +1361,7 @@ class PulseControl:
             if ident in self.seen:
                 prior = self.seen[ident]
                 if prior['count'] != count or prior.get('guard') != guard:
-                    return {'ok': False, 'error': 'Request ID reused with different count or guard'}
+                    return {'ok': False, 'error': 'Control ID reused with different count or guard'}
                 return dict(ok=True, duplicate=True, request=prior)
             # Keep the lock between checking for idle and queuing the run.
             if op == 'pulse_if_idle' and (
@@ -1525,7 +1525,7 @@ class Knight(core.Knight):
             try:
                 counter.key = self.api.key
                 total = counter.count(body)
-                text = f"Input tokens: {total:,} (saved text)"
+                text = f"Input tokens: {total:,}"
             except (core.APIError, OSError, ValueError) as error:
                 text = f"Input tokens: unavailable — {str(error).splitlines()[0][:80]}"
             with self.session.state_lock:
