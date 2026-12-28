@@ -313,6 +313,15 @@ def off_by_field(state):
     return {field: set(ids) for field, ids in state['attributes']['off'].items()}
 
 
+def entry_eco(group, off):
+    n = group["id"]
+    types = {item.get("type") for item in group["items"]}
+    entry = int(n not in off["entry"])
+    command = int(n not in off["command"]) if "function_call" in types else "-"
+    output = int(n not in off["output"]) if "function_call_output" in types else "-"
+    return f"{entry}{command}{output}"
+
+
 def hidden_entry_ids(state):
     hidden = set(state['attributes']['off']['entry'])
     return {g['id'] for g in state['groups'] if g['id'] in hidden}
@@ -826,6 +835,33 @@ def shape_display(rows):
     return '\n'.join(lines)
 
 
+def append_context_edges(path, target, sources):
+    """Record the entries in the input Knight prepared, not proof of delivery."""
+    header = "source_entry\ttarget_entry\tECO\n"
+    rows = "".join(f"{source}\t{target}\t{eco}\n" for source, eco in sources)
+    with path.open("a+", encoding="ascii") as graph:
+        graph.seek(0)
+        first = graph.readline()
+        if first == "source_entry\ttarget_entry\n":
+            # Independent command/output switches since 2026-11-26. ? = ECO not recorded.
+            with TemporaryDirectory(dir=path.parent) as folder:
+                updated = Path(folder) / path.name
+                with updated.open("w", encoding="ascii") as new:
+                    new.write(header)
+                    for line in graph:
+                        new.write(line.rstrip("\n") + "\t?\n")
+                    new.write(rows)
+                    new.flush()
+                    os.fsync(new.fileno())
+                shutil.copymode(path, updated)
+                updated.replace(path)
+            return
+        if first and first != header:
+            raise ValueError("Unexpected context_edges.tsv header")
+        graph.seek(0, os.SEEK_END)
+        graph.write(rows if first else header + rows)
+
+
 class Session:
     def __init__(self, directory):
         self.state_lock = threading.RLock()
@@ -885,9 +921,11 @@ class Session:
         return {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
 
     @with_state_lock
-    def append_entry(self, kind, items, note=""):
+    def append_entry(self, kind, items, note="", *, error=None):
         state = dict(self.state)
         group = self.reserve_entry(kind, items, note, state=state)
+        if error is not None:
+            group["error"] = error
         state["groups"] = [*self.state["groups"], group]
         self.save(state)
         return group
@@ -895,11 +933,11 @@ class Session:
     @with_state_lock
     def history_for_model(self):
         history = prepare_history_by_entry(self.state)
-        off = hidden_entry_ids(self.state)
-        self.input_groups = [
-            g["id"] for g, items in zip(self.state["groups"], history)
-            if items and g["id"] not in off
-        ]
+        off = off_by_field(self.state)
+        self.input_groups = {
+            g["id"]: entry_eco(g, off) for g, items in zip(self.state["groups"], history)
+            if items and g["id"] not in off["entry"]
+        }
         return [item for items in history for item in items]
 
     @with_state_lock
@@ -1173,7 +1211,7 @@ class Knight:
 
     def prepare_input_and_entry_ids(self, mode, remaining):
         body = self.body(mode, remaining)
-        return body, tuple(self.session.input_groups), entry_ids_and_switches(self.session.state)
+        return body, tuple(self.session.input_groups.items()), entry_ids_and_switches(self.session.state)
 
     # Previously app.one() for text.
     def reply(self):
@@ -1221,16 +1259,12 @@ class Knight:
             label = f"Pulse {self._pulse_position(remaining)}" if mode == "PULSE" else "text"
             print(terminal_style("94") + f"\n[{session.state['id']} input #{number}; {label}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
             started = time.monotonic()
-            with (session.path / "context_edges.tsv").open("a", encoding="utf-8") as graph:
-                if graph.tell() == 0:
-                    graph.write("source_entry\ttarget_entry\n")
-                for source_id in input_groups:
-                    graph.write(f"{source_id}\t{group['id']}\n")
             with session.state_lock:
                 previous = session.state
                 session.state = dict(previous, previous_context=dict(selection, call=number))
                 try:
                     session.save()
+                    append_context_edges(session.path / "context_edges.tsv", group["id"], input_groups)
                 except BaseException:
                     session.state = previous
                     raise
@@ -1319,12 +1353,15 @@ class Knight:
             text = f"{message}\nback in text; no automatic retry."
             print("\n" + text)
             with session.state_lock:
+                item = make_text_message(text)
                 if group is None:
-                    group = session.append_entry("notice", [])
-                group["error"] = message
-                group["items"].append(make_text_message(text))
-                session.recover_pending()
-                session.save()
+                    group = session.append_entry("notice", [item], error=message)
+                else:
+                    group["error"] = message
+                    group["items"].append(item)
+                    session.recover_pending()
+                    session.save()
+                saved = True
             return False
         finally:
             self.busy = self.pause = False
@@ -1366,14 +1403,12 @@ class Knight:
         columns = "{:<4} {:3} {:16} {:16} {:>7} {:>8} {:>7} {:>7} {:>9} {:>9} {:>8} {:12} {}"
         print("  " + columns.format("ID", "ECO", "Entry type", "Entry created", "Input #", "text", "cmd", "out",
                                     "reasoning", "record", "raw", "flags", "preview"))
+        off = off_by_field(self.session.state)
         for group, row in zip(self.session.state["groups"], rows):
             kind = entry_type(group)
             flags = display_flags(row["flags"])
             fields = row["field_bytes"]
-            entry = int(row["context_active"])
-            command = int(not row["command_off"]) if "Command" in fields else "-"
-            output = int(not row["output_off"]) if "Output" in fields else "-"
-            eco = f"{entry}{command}{output}"
+            eco = entry_eco(group, off)
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
             label = f"[{row['label']}] " if row["label"] else ""
             line = columns.format(row["id"], eco, kind, timestamp, row["call"] or "-",
