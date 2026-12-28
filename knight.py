@@ -592,7 +592,7 @@ def make_context_window(owner):
             self.vertical_splitter.handle(1).setToolTip('Drag up or down to resize the shape and entry panes.')
             layout.addWidget(self.vertical_splitter, 1)
             bar = QHBoxLayout()
-            self.search = QLineEdit(); self.search.setPlaceholderText("Search text (Ctrl+F) or enter a entry ID and press Enter")
+            self.search = QLineEdit(); self.search.setPlaceholderText("Search text (Ctrl+F) or enter an entry ID and press Enter")
             self.search.setClearButtonEnabled(True); bar.addWidget(self.search, 1)
             self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Model replies / errors", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
@@ -600,7 +600,7 @@ def make_context_window(owner):
             self.order.setCurrentText("Newest first")
             self.order.setToolTip("Largest first: ON rows first, then OFF, each largest to smallest. Combined orders add time and size ranks equally. OFF sizes show content if restored.")
             bar.addWidget(self.order)
-            refresh = QPushButton("Refresh"); refresh.clicked.connect(lambda: self.reload())
+            refresh = QPushButton("Refresh"); refresh.clicked.connect(self.refresh)
             bar.addWidget(refresh); lower_layout.addLayout(bar)
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
             self.tree = QTreeWidget(); self.tree.setColumnCount(7)
@@ -658,17 +658,22 @@ def make_context_window(owner):
             self.apply_button = key_button('R', 'Apply to checked', partial(self.switch_checked, None))
             self.reset_button = key_button('Backspace', 'Clear draft', self.clear_draft)
             self.smaller_button = key_button('F', 'Keep smaller', partial(self.switch_checked, 'Smaller'))
-            self.swap_button = key_button('G', 'Swap C/O', partial(self.switch_checked, 'Swap'))
+            self.undo_button = key_button('G', 'Undo', partial(self.undo, False))
+            self.redo_button = key_button('Shift+G', 'Redo', partial(self.undo, True))
+            self.save_button = key_button('Ctrl+S', 'Save switches', self.save_switches)
             switches.addWidget(self.apply_button, 0, 4)
             switches.addWidget(self.reset_button, 1, 4)
             switches.addWidget(self.smaller_button, 0, 5)
-            switches.addWidget(self.swap_button, 1, 5)
+            switches.addWidget(key_button(None, 'Preview F3 input', self.preview_input), 1, 5)
+            switches.addWidget(self.undo_button, 0, 6)
+            switches.addWidget(self.redo_button, 1, 6)
+            switches.addWidget(self.save_button, 0, 7, 2, 1)
             layout.addLayout(switches)
 
             bottom = QHBoxLayout()
             bottom.addWidget(key_button("Space", "Check selection", partial(self.mark_selected, True)))
             bottom.addWidget(key_button("Shift+Space", "Uncheck selection", partial(self.mark_selected, False)))
-            bottom.addWidget(key_button(None, "Clear all checks", self.clear_checks))
+            bottom.addWidget(key_button("Ctrl+Space", "Clear all checks", self.clear_checks))
             self.name_button = QPushButton("Name checked…")
             self.name_button.clicked.connect(self.name_checked)
             bottom.addWidget(self.name_button)
@@ -776,7 +781,7 @@ def make_context_window(owner):
                 self.footer.setText('Different log open; reopen the editor.')
                 return
             current = next((g for g in state['groups'] if g['id'] == ident), None)
-            if (list(self.groups) != [g['id'] for g in state['groups']]
+            if not self.edits and (list(self.groups) != [g['id'] for g in state['groups']]
                     or current is None or core.payload_bytes(current) != self.fingerprints.get(ident)
                     or state['attributes'] != self.shape_snapshot['attributes']):
                 self.reload()
@@ -811,7 +816,10 @@ def make_context_window(owner):
             self.name_button.setEnabled(ready)
             self.delete_button.setEnabled(ready)
             self.smaller_button.setEnabled(ready and not self.draft)
-            self.swap_button.setEnabled(ready and not self.draft)
+            self.undo_button.setEnabled(allowed and bool(self.edits))
+            self.redo_button.setEnabled(allowed and bool(self.undone))
+            self.save_button.setEnabled(allowed and bool(self.edits))
+            self.save_button.setText(f'Ctrl+S: Save ({len(self.edits)})')
             self.reset_button.setEnabled(allowed and bool(self.draft))
             self.apply_button.setEnabled(ready and bool(self.draft))
             self.apply_button.setText(f'R: Apply to {len(self.checked)} checked')
@@ -819,45 +827,114 @@ def make_context_window(owner):
             self.draft_label.setText(f'Draft: {digits}\n- = unchanged')
 
         def switch_checked(self, choice):
-            ids = set(self.checked)
-            if choice is None:
-                edit = partial(self.owner.set_context_active, ids, self.draft.copy())
-            else:
-                edit = partial(self.owner.set_command_and_output_visibility, ids, choice)
-            count = self.change_context(ids, edit)
-            if count is not False:
-                self.draft.clear()
+            groups = {n: self.groups[n] for n in self.checked}
+            off = core.off_by_field(self.shape_snapshot)
+            delta, _, _ = self.owner._switch_delta(groups, off, self.draft, visibility_rule=choice)
+            self.clear_draft()
+            if not delta:
                 self.update_footer()
-                self.footer.setText(f"{count} changed · " + self.footer.text())
+                self.footer.setText("No switches changed. " + self.footer.text())
+                return
+            self.edits.append((core.now(), delta))
+            self.undone.clear()
+            self.redraw(delta)
+
+        def undo(self, redo):
+            source, destination = (self.undone, self.edits) if redo else (self.edits, self.undone)
+            edit = source.pop()
+            destination.append(edit)
+            self.redraw(edit[1])
+
+        def preview_input(self):
+            # Use the live log, including messages added while editing. Never publish the draft.
+            try:
+                with self.owner.session.state_lock:
+                    if self.owner.session.state['id'] != self.ident:
+                        raise ValueError('Different log open; reopen the editor.')
+                    agent = copy.copy(self.owner)
+                    agent.session = copy.copy(agent.session)
+                    agent.session.state, _ = agent._edited_switches(
+                        self.edits, self.fingerprints, self.original['attributes'])
+                    body = agent.body()
+            except (ValueError, KeyboardInterrupt) as error:
+                self.footer.setText(str(error) or 'Preview interrupted.')
+                return
+            dialog = QDialog(self)
+            dialog.setWindowTitle(f"F3 preview · {len(core.payload_bytes(body)):,} bytes · not sent")
+            view = QPlainTextEdit(dialog)
+            view.setReadOnly(True)
+            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            view.setPlainText(json.dumps(body, ensure_ascii=False, indent=2))
+            QVBoxLayout(dialog).addWidget(view)
+            dialog.resize(self.size() * .9)
+            dialog.exec()
+            dialog.deleteLater()
+            self.activateWindow()
+            self.tree.setFocus()
+
+        def save_switches(self):
+            if not self.edits:
+                return True
+            action = partial(self.owner._save_switches, self.edits, f'F6 switch edits: {len(self.edits)} | groups')
+            return self.change_context(action, saving=True) is not False
+
+        def finish_switches(self):
+            if self._changing:
+                return False
+            if not self.edits:
+                return True
+            buttons = QMessageBox.StandardButton
+            choice = QMessageBox.question(self, 'Unsaved switches',
+                f'Save switch edits to session.json? ({len(self.edits)} pending)',
+                buttons.Save | buttons.Discard | buttons.Cancel, buttons.Cancel)
+            self.activateWindow()
+            if choice == buttons.Save:
+                return self.save_switches()
+            if choice == buttons.Discard:
+                self.edits.clear()
+                self.undone.clear()
+                self.redraw()
+                return True
+            return False
+
+        def refresh(self):
+            if self.finish_switches():
+                self.reload()
 
         def name_checked(self):
             names = {self.rows[n]['label'] for n in self.checked}
             name, ok = QInputDialog.getText(self, "Name checked entries", "Name (leave blank to clear):",
                                             text=names.pop() if len(names) == 1 else '')
             if ok:
-                self.change_context(self.checked, partial(self.owner.name_entries, self.checked, name))
+                self.change_context(partial(self.owner.name_entries, self.checked, name))
 
-        def change_context(self, ids, action, deleting=False):
-            if self._changing or not ids:
+        def change_context(self, action, *, saving=False, deleting=False):
+            expected = self.fingerprints
+            if self._changing or (not saving and not self.finish_switches()):
                 return False
             focus = self.focusWidget()
             self._changing = True
             self.setEnabled(False)
-            previous = self.owner.session.state
+            session = self.owner.session
+            wrote = False
             message = ''
             try:
-                if previous['id'] != self.ident:
-                    raise ValueError('Different log open; reopen the editor.')
-                expected = {n: self.fingerprints[n] for n in ids}
                 QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
-                return action(expected=expected, expected_attributes=self.shape_snapshot['attributes'])
+                with session.state_lock:
+                    previous = session.state
+                    if previous['id'] != self.ident:
+                        raise ValueError('Different log open; reopen the editor.')
+                    try:
+                        return action(expected=expected, expected_attributes=self.original['attributes'])
+                    finally:
+                        wrote = session.state is not previous
             except (Exception, KeyboardInterrupt) as error:
                 message = str(error) or 'Context change interrupted.'
                 return False
             finally:
                 self._changing = False
                 self.setEnabled(True)
-                if self.owner.session.state is not previous:
+                if wrote:
                     self.changed = True
                     if deleting:
                         self.checked.clear()  # A marker can reuse the deleted ID.
@@ -869,35 +946,58 @@ def make_context_window(owner):
                     focus.setFocus()
 
         def reload(self):
+            with self.owner.session.state_lock:
+                self.original = copy.deepcopy(self.owner.session.state)
+            self.edits, self.undone = [], []
+            self.groups = {g['id']: g for g in self.original['groups']}
+            self.fingerprints = {n: core.payload_bytes(g) for n, g in self.groups.items()}
+            self.checked.intersection_update(self.groups)
+            self.rows = {}
+            self.parts = {}
+            self.terms = {}
+            self.redraw()
+
+        def redraw(self, delta=None):
             current = self.tree.currentItem()
             anchor = current.data(0, Qt.ItemDataRole.UserRole) if current else None
             scroll = self.tree.verticalScrollBar().value()
             reading_scroll = self.reader.verticalScrollBar().value()
-            with self.owner.session.state_lock:
-                snapshot = copy.deepcopy(self.owner.session.state)
-            groups = snapshot['groups']
+            snapshot = core.apply_switch_edits(self.original, self.edits) if self.edits else self.original
             self.shape_snapshot = snapshot
-            self.rows = core.measure_entries(snapshot, core.prepare_history_by_entry(snapshot))
-            self.last_switch = {}
-            for edit in snapshot.get('switch_edits', []):
-                for direction in ('on', 'off'):
-                    for n in edit[direction]:
-                        self.last_switch[n] = direction.upper() + ' at ' + edit['at']
-            self.render_shape()
-            self.groups = {g['id']: g for g in groups}
-            self.fingerprints = {g['id']: core.payload_bytes(g) for g in groups}
+            previous = self.rows
+            if delta and 'entry' not in delta:
+                # Changing command/output text visibility cannot move a turn boundary.
+                off = core.off_by_field(snapshot)
+                changed = set().union(*delta.values())
+                for n in changed:
+                    self.rows[n].update(core.count_entry_bytes(self.groups[n], off))
+            else:
+                history = core.prepare_history_by_entry(snapshot)
+                self.rows = core.measure_entries(snapshot, history, same_text=previous)
+                changed = {n for n in self.rows if self.rows[n] != previous.get(n)}
+                self.last_switch = {}
+                for edit in snapshot.get('switch_edits', []):
+                    for direction in ('on', 'off'):
+                        for n in edit[direction]:
+                            self.last_switch[n] = direction.upper() + ' at ' + edit['at']
+                self.render_shape()
             self.item_delegate.maximum = max((r['content_bytes'] for r in self.rows.values()), default=0)
-            self.parts = {}
-            self.terms = {}
-            largest_field = 1
-            for n, group in self.groups.items():
-                sizes = self.rows[n]['field_bytes']
-                self.parts[n] = context_sections(group, with_targets=True)
-                text = "\n".join(part[1] for part in self.parts[n])
-                self.terms[n] = (self.rows[n]['label'] + "\n" + text).casefold()
-                largest_field = max(largest_field, max(sizes.values(), default=0))
-            self.item_delegate.field_scale = math.log2(1 + largest_field / 128)
-            self.checked.intersection_update(self.groups)
+            if not self.parts:
+                largest_field = 1
+                for n, group in self.groups.items():
+                    sizes = self.rows[n]['field_bytes']
+                    self.parts[n] = context_sections(group, with_targets=True)
+                    text = "\n".join(part[1] for part in self.parts[n])
+                    self.terms[n] = (self.rows[n]['label'] + "\n" + text).casefold()
+                    largest_field = max(largest_field, max(sizes.values(), default=0))
+                self.item_delegate.field_scale = math.log2(1 + largest_field / 128)
+            if previous and self.order.currentText() in ('Newest first', 'Chronological'):
+                # No rows move in these orders. Keep the highlight and scrollbar in place.
+                with QSignalBlocker(self.tree):
+                    self.draw_rows(changed)
+                self.show_entry(current)
+                self.update_footer()
+                return
             self.populate(anchor, scroll)
             if anchor is not None and getattr(self, "current_id", None) == anchor:
                 self.reader.verticalScrollBar().setValue(reading_scroll)
@@ -924,14 +1024,34 @@ def make_context_window(owner):
                 ids.sort(key=lambda n: time_rank[n] + size_rank[n])
             self.tree.blockSignals(True)
             self.tree.clear(); self.nodes = {}
+            for n in ids:
+                g = self.groups[n]
+                stamp = (g.get('time') or '?')[:16].replace('T', ' ')
+                item = QTreeWidgetItem(["", stamp, input_number(g), "", "", "", ""])
+                item.setData(0, Qt.ItemDataRole.UserRole, n)
+                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
+                self.tree.addTopLevelItem(item); self.nodes[n] = item
+            self.draw_rows(set(ids))
+            self.tree.blockSignals(False)
+            if anchor in self.nodes:
+                self.tree.setCurrentItem(self.nodes[anchor])
+            self.apply_filter()
+            if not first_load:
+                for n, item in self.nodes.items():
+                    item.setSelected(n in highlighted)
+            self.tree.verticalScrollBar().setValue(scroll)
+
+        def draw_rows(self, ids):
             label_counts = {}
-            for row in self.rows.values():
+            for n, row in self.rows.items():
                 label = row['label']
                 if label:
                     on, total = label_counts.get(label, (0, 0))
                     label_counts[label] = (on + int(row['context_active']), total + 1)
+                    ids.add(n)  # Other rows sharing this label display its count too.
             for n in ids:
-                g, r = self.groups[n], self.rows[n]
+                g, r, item = self.groups[n], self.rows[n], self.nodes[n]
                 kind = core.entry_type(g)
                 preview = context_reading_preview(self.parts[n])
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
@@ -942,24 +1062,15 @@ def make_context_window(owner):
                     on, total = label_counts[label]
                     kind = '* ' + kind
                     preview = f'[{label}: {on}/{total} ON] {preview}'
-                stamp = (g.get('time') or '?')[:16].replace('T', ' ')
-                item = QTreeWidgetItem(["", stamp, input_number(g), kind, f"{r['content_bytes']/1024:,.1f}", f"{r['reasoning_bytes']/1024:,.1f}", preview])
-                item.setData(0, Qt.ItemDataRole.UserRole, n)
-                item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
                 if not r['context_active']:
-                    item.setText(3, kind + ' OFF')
-                    for column in range(7):
-                        item.setForeground(column, QColor('#888888'))
-                self.tree.addTopLevelItem(item); self.nodes[n] = item
-            self.tree.blockSignals(False)
-            if anchor in self.nodes:
-                self.tree.setCurrentItem(self.nodes[anchor])
-            self.apply_filter()
-            if not first_load:
-                for n, item in self.nodes.items():
-                    item.setSelected(n in highlighted)
-            self.tree.verticalScrollBar().setValue(scroll)
+                    kind += ' OFF'
+                item.setText(3, kind)
+                item.setText(4, f"{r['content_bytes']/1024:,.1f}")
+                item.setText(5, f"{r['reasoning_bytes']/1024:,.1f}")
+                item.setText(6, preview)
+                brush = QBrush() if r['context_active'] else QBrush(QColor('#888888'))
+                for column in range(7):
+                    item.setForeground(column, brush)
 
         def matches_kind(self, n):
             group = self.groups[n]
@@ -1018,7 +1129,7 @@ def make_context_window(owner):
             if not r['context_active']:
                 heading += " · WHOLE ENTRY OFF"
             if n in self.last_switch:
-                heading += " · Last recorded switch for this ID: " + self.last_switch[n]
+                heading += " · Last switch for this ID: " + self.last_switch[n]
             for field, size in r['field_bytes'].items():
                 switch = 'OFF' if r[field.lower() + '_off'] else 'ON'
                 heading += f" · {field} {switch} ({size:,} B in log)"
@@ -1114,7 +1225,7 @@ def make_context_window(owner):
                 dialog.deleteLater()
                 if not accepted:
                     return False
-            return self.change_context([n], partial(self.owner.edit_context, n, path, text))
+            return self.change_context(partial(self.owner.edit_context, n, path, text))
 
         def toggle_section(self, url):
             value = url.toString()
@@ -1164,10 +1275,11 @@ def make_context_window(owner):
             size = sum(self.rows[n]['content_bytes'] for n in self.checked)
             message = f"{len(self.checked)} checked · Text if ON: {size:,} B ({size/1024:,.1f} KiB)"
             if hidden: message += f" · {hidden} outside this filter"
-            pending = self.owner.session.state.get('context_changes', {})
+            pending = self.shape_snapshot.get('context_changes', {})
             if pending.get('on') or pending.get('off'):
                 message += f" · entry switches for next input: {len(pending.get('on', []))} ON / {len(pending.get('off', []))} OFF"
-            if self.changed: message += " · wrote session.json"
+            if self.edits: message = f"Unsaved switch edits: {len(self.edits)} · " + message
+            elif self.changed: message += " · wrote session.json"
             self.footer.setText(message)
             self.delete_button.setText(f"Delete checked ({len(self.checked)})")
             self.update_controls()
@@ -1195,9 +1307,11 @@ def make_context_window(owner):
         def delete_checked(self):
             ids = [n for n in self.groups if n in self.checked]
             if ids and self.confirm_delete(ids):
-                self.change_context(ids, partial(self.owner.delete, ids, push=False), deleting=True)
+                self.change_context(partial(self.owner.delete, ids, push=False), deleting=True)
 
         def done(self, result):
+            if not self.finish_switches():
+                return
             self.owner._context_place = {'shape_open': self.shape_toggle.isChecked(),
                                          'shape_height': self.vertical_splitter.sizes()[0] if self.shape_toggle.isChecked() else self.shape_height,
                                          'expanded': {n: set(parts) for n, parts in self.expanded.items()
@@ -1207,7 +1321,7 @@ def make_context_window(owner):
 
 
 def open_context_window(owner):
-    """Save edits as they happen and sync when the window closes."""
+    """Switches stay in F6 until saved. Push committed edits when the window closes."""
     if input_application(owner) is None:
         print("No graphical display or PyQt6; showing the text context table.")
         return owner.show_context()

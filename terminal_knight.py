@@ -369,6 +369,32 @@ def record_switches_for_next_input(state, previous=None):
         state.pop('context_changes', None)
 
 
+def apply_switch_edits(state, edits):
+    """Build a new selection without changing the log. Keep the time of each whole-entry edit."""
+    off = off_by_field(state)
+    events = []
+    for stamp, delta in edits:
+        whole = delta.get('entry')
+        if whole:
+            events.append({'at': stamp, 'on': sorted(whole & off['entry']), 'off': sorted(whole - off['entry'])})
+        for field, ids in delta.items():
+            off[field] ^= ids
+    updated = {field: sorted(ids) for field, ids in off.items()}
+    result = dict(state, attributes=dict(state['attributes'], off=updated))
+    if events:
+        activity = dict(state.get('context_activity', {}))
+        baseline = state.get('previous_context', {}).get('activity', {})
+        if activity.get('actions', 0) == baseline.get('actions', 0):
+            activity['first'] = events[0]['at']
+        activity['actions'] = activity.get('actions', 0) + len(events)
+        activity['switches'] = activity.get('switches', 0) + sum(len(e['on']) + len(e['off']) for e in events)
+        activity['latest'] = events[-1]['at']
+        result['context_activity'] = activity
+        result['switch_edits'] = state.get('switch_edits', []) + events
+        record_switches_for_next_input(result, state)
+    return result
+
+
 def recent_switch_notices(state):
     changes = state.get('context_changes', {})
     off = hidden_entry_ids(state)
@@ -615,16 +641,21 @@ def group_flags(group):
     return list(dict.fromkeys(flags))
 
 
-def measure_entries(state, view):
+def measure_entries(state, view, *, same_text=None):
     off = off_by_field(state)
     sizes = {}
     for group, items in zip(state["groups"], view):
-        row = count_entry_bytes(group, off)
-        row["label"] = state["attributes"]["labels"].get(str(group["id"]), "")
-        row["context_active"] = group["id"] not in off["entry"]
+        n = group["id"]
+        old = same_text.get(n) if same_text else None
+        if old and old['command_off'] == (n in off['command']) and old['output_off'] == (n in off['output']):
+            row = old.copy()
+        else:
+            row = count_entry_bytes(group, off)
+        row["label"] = state["attributes"]["labels"].get(str(n), "")
+        row["context_active"] = n not in off["entry"]
         reasoning = [item for item in items if item.get("type") == "reasoning"]
         row["reasoning_bytes"] = len(payload_bytes(reasoning)) if reasoning else 0
-        sizes[group["id"]] = row
+        sizes[n] = row
     return sizes
 
 
@@ -1454,12 +1485,19 @@ class Knight:
                            field="Whole entry", *, action=None, visibility_rule=None):
         groups = self._edit_targets(ids, expected, expected_attributes)
         off = off_by_field(self.session.state)
+        delta, label, targets = self._switch_delta(groups, off, active, field, visibility_rule)
+        count = self._save_switches([(now(), delta)], action or label, push, targets=targets)
+        return bool(count) if type(active) is bool else count
+
+    def _switch_delta(self, groups, off, active, field="Whole entry", visibility_rule=None):
+        """Only IDs whose switch changes. Applying the same change twice undoes it."""
+        delta = {}
         targets = None
         selected = set(groups)
         if visibility_rule is not None:
             selected, changes = self._choose_commands_and_outputs(groups, off, visibility_rule)
             if not selected:
-                return 0
+                return {}, "", None
             changes.update(active)
             label = {'Smaller': 'keep smaller of command and output', 'Swap': 'swap command and output switches',
                      'Command': 'command on, output off', 'Output': 'command off, output on'}[visibility_rule]
@@ -1494,12 +1532,12 @@ class Knight:
                 on = eligible & value
             else:
                 raise ValueError("Use True, False or a set of IDs")
-            hidden.update(eligible - on)
-            hidden.difference_update(on)
+            changed = (on & hidden) | (eligible - on - hidden)
+            if changed:
+                delta[key] = changed
             if not isinstance(active, dict):
                 targets = eligible
-        count = self._save_switches(off, action or label, push, targets=targets)
-        return bool(count) if type(active) is bool else count
+        return delta, label, targets
 
     def set_command_and_output_visibility(self, ids, choice, *, enable=False,
                                           expected=None, expected_attributes=None, push=False):
@@ -1531,33 +1569,26 @@ class Knight:
             desired[choice.lower()] = pairs
         return pairs, desired
 
-    def _save_switches(self, off, action, push, *, targets=None):
-        previous = self.session.state
-        before = off_by_field(previous)
-        old_off, new_off = before['entry'], off['entry']
-        whole = old_off ^ new_off
-        fields = (before['command'] ^ off['command']) | (before['output'] ^ off['output'])
-        changed = whole | fields
+    def _edited_switches(self, edits, expected, expected_attributes):
+        changed = set()
+        for _, delta in edits:
+            for ids in delta.values():
+                changed.update(ids)
+        if not changed:
+            return self.session.state, changed
+        if expected is not None:
+            self._edit_targets(changed, expected, expected_attributes)
+        return apply_switch_edits(self.session.state, edits), changed
+
+    @with_state_lock
+    def _save_switches(self, edits, action, push=False, *, targets=None, expected=None, expected_attributes=None):
+        state, changed = self._edited_switches(edits, expected, expected_attributes)
         if not changed:
             return 0
         ids = changed if targets is None else targets
         event = action + ' ' + compact_group_ids(sorted(ids))
-        updated = {field: sorted(ids) for field, ids in off.items()}
-        state = dict(previous, attributes=dict(previous['attributes'], off=updated))
-        if whole:
+        if any('entry' in delta for _, delta in edits):
             self.record_git('before ' + event, required=True, already_saved=True)
-            if previous.get("previous_context") is None:
-                record_switches_for_next_input(state, previous)
-            activity = dict(previous.get('context_activity', {}))
-            baseline = previous.get('previous_context', {}).get('activity', {})
-            stamp = now()
-            if activity.get('actions', 0) == baseline.get('actions', 0):
-                activity['first'] = stamp
-            activity.update(actions=activity.get('actions', 0) + 1,
-                            switches=activity.get('switches', 0) + len(whole), latest=stamp)
-            state['context_activity'] = activity
-            edit = {'at': stamp, 'on': sorted(old_off - new_off), 'off': sorted(new_off - old_off)}
-            state['switch_edits'] = previous.get('switch_edits', []) + [edit]
         self._save_context_change(state, event, push)
         return len(changed)
 

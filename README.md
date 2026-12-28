@@ -232,9 +232,8 @@ python3 -m venv .venv
 ### Give your logs their own Git history
 
 The checkout above holds Knight’s **source code**. This second repository holds
-**your conversation logs**. When you switch an entry off and back on, the local commits
-record each change. You can look back at which entries were selected at an
-earlier point in a run.
+**your conversation logs**. F6 records a local commit when you save a changed
+selection. You can look back at which entries were included earlier in a run.
 
 ```bash
 export KNIGHT_HOME="${KNIGHT_HOME:-$HOME/.local/share/knight}"
@@ -318,17 +317,22 @@ Install PyQt6 once for the graphical editor:
 ```
 
 Press F6. Highlight rows and press Space to check them. Shift+Space unchecks them.
+Ctrl+Space clears all checks without undoing edits.
 
 |     | Entry | Command | Output |
 | --- | :---: | :-----: | :----: |
 | ON  | A | S | D |
 | OFF | Z | X | C |
 
-Press R to apply the edit to all checked rows, including those out of view.
-Backspace clears the draft.
+Press R to apply the draft to checked rows in memory, even outside the filter.
+Backspace clears the draft. F keeps the smaller side of each command/output pair
+when both have text and their sizes differ.
+G undoes the last switch edit; Shift+G redoes it.
 
-For the example above, `A X D R` turns the entry on, hides `cat frame-002.csv`
-and keeps the coordinates.
+Try `A X D R` to hide `cat frame-002.csv` and keep the coordinates.
+Clear the checks and edit another stretch. Preview F3 input shows the proposed
+input locally. Ctrl+S saves all pending switches together and resets Undo.
+Closing F6 offers Save, Discard or Cancel. F8 edits still save immediately.
 
 ## Project
 
