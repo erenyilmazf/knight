@@ -840,6 +840,11 @@ def append_context_edges(path, target, sources):
     header = "source_entry\ttarget_entry\tECO\n"
     rows = "".join(f"{source}\t{target}\t{eco}\n" for source, eco in sources)
     with path.open("a+", encoding="ascii") as graph:
+        start = graph.seek(0, os.SEEK_END)
+        if start:
+            graph.seek(start - 1)
+            if graph.read(1) != "\n":
+                raise ValueError("Unfinished last row in context_edges.tsv; no edges appended")
         graph.seek(0)
         first = graph.readline()
         if first == "source_entry\ttarget_entry\n":
@@ -858,8 +863,16 @@ def append_context_edges(path, target, sources):
             return
         if first and first != header:
             raise ValueError("Unexpected context_edges.tsv header")
-        graph.seek(0, os.SEEK_END)
-        graph.write(rows if first else header + rows)
+        # Write without a Python buffer so closing the file cannot retry a failed batch.
+        fd = graph.fileno()
+        batch = (rows if first else header + rows).encode("ascii")
+        try:
+            if os.write(fd, batch) != len(batch):
+                raise OSError("Incomplete write to context_edges.tsv")
+            os.fsync(fd)
+        except BaseException:
+            os.ftruncate(fd, start)
+            raise
 
 
 class Session:
