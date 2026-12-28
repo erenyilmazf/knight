@@ -855,7 +855,7 @@ def make_context_window(owner):
                     agent.session = copy.copy(agent.session)
                     agent.session.state, _ = agent._edited_switches(
                         self.edits, self.fingerprints, self.original['attributes'])
-                    body = agent.body()
+                    body = dict(agent.body(), stream=True)
             except (ValueError, KeyboardInterrupt) as error:
                 self.footer.setText(str(error) or 'Preview interrupted.')
                 return
