@@ -869,21 +869,27 @@ class Session:
         return self.state["settings"]
 
     @with_state_lock
-    def save(self):
-        record_switches_for_next_input(self.state)
-        atomic_json(self.state_path, self.state)
+    def save(self, state=None):
+        if state is None:
+            state = self.state
+        record_switches_for_next_input(state)
+        atomic_json(self.state_path, state)
+        self.state = state
 
-    def reserve_entry(self, kind, items, note):
+    def reserve_entry(self, kind, items, note, *, state=None):
         """Reserve an ID without saving a row. The caller must hold state_lock."""
-        number = self.state["next_group_id"]
-        self.state["next_group_id"] += 1
+        if state is None:
+            state = self.state
+        number = state["next_group_id"]
+        state["next_group_id"] += 1
         return {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
 
     @with_state_lock
     def append_entry(self, kind, items, note=""):
-        group = self.reserve_entry(kind, items, note)
-        self.state["groups"].append(group)
-        self.save()
+        state = dict(self.state)
+        group = self.reserve_entry(kind, items, note, state=state)
+        state["groups"] = [*self.state["groups"], group]
+        self.save(state)
         return group
 
     @with_state_lock
@@ -1328,17 +1334,8 @@ class Knight:
     def save_message(self, text, kind="human"):
         if not text.strip():
             return
-        s = self.session
-        previous = s.state
-        staged = dict(previous, groups=list(previous["groups"]))
-        s.state = staged
         content = f"[Human message {now()}]\n{text}" if kind.startswith("human") else text
-        try:
-            group = s.append_entry(kind, [make_text_message(content)])
-        except BaseException:
-            if s.state is staged:
-                s.state = previous
-            raise
+        group = self.session.append_entry(kind, [make_text_message(content)])
         colour = "38;2;230;196;120" if kind.startswith("human") else "38;2;110;195;180"
         return terminal_style(colour) + f"\n[{kind} · group {group['id']}]\n{text}" + terminal_style("0")
 
@@ -1536,14 +1533,7 @@ class Knight:
         return True
 
     def _save_context_change(self, state, event, push=False):
-        s = self.session
-        previous = s.state
-        s.state = state
-        try:
-            s.save()
-        except BaseException:
-            s.state = previous
-            raise
+        self.session.save(state)
         if self.record_git(event, push=push, already_saved=True) is False:
             raise ValueError("Memory change saved; Git recording/sync is still due")
 
@@ -1565,8 +1555,7 @@ class Knight:
             value = "fast" if value == "priority" else value
         config[key] = value
         validate_settings(config)
-        self.session.state["settings"] = config
-        self.session.save()
+        self.session.save(dict(self.session.state, settings=config))
         self.api.timeout = config["api_timeout"]
         print(f"{key} = {value}")
 
