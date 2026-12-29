@@ -268,12 +268,13 @@ Use `.venv/bin/python -B knight.py --list` to list log names.
 
 Before sending text to OpenAI, choose a model, reasoning effort and token limits
 supported by your API account. In F8, `agent` and `session` are live Python
-objects. `session.config` shows your settings. For example, set the model and
-show the selection shape to the model with a Python boolean:
+objects. `session.config` shows your settings. For example, send the switch counts
+without the drawing:
 
 ```python
 agent.settings("model", "YOUR_MODEL_ID")
-agent.settings("input_shape", True)
+agent.settings("input_switch_stats", True)
+agent.settings("input_shape", False)
 ```
 
 Press F8 again to return to message entry. Shell commands run with the Unix

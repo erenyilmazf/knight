@@ -33,6 +33,7 @@ MODEL_ENTRY = "request"  # Log tag for a reply, partial reply or error.
 API_ROOT = "https://api.openai.com/v1"
 DEFAULTS = {
     "input_shape": False,
+    "input_switch_stats": False,
     "input_markers": True,
     "input_switch_notices": True,
     "git_enabled": True,
@@ -178,7 +179,7 @@ def validate_settings(config):
             raise ValueError(f"Invalid {key}")
     if not 1 <= config["max_output_tokens"] <= 128000:
         raise ValueError("max_output_tokens must be between 1 and 128000")
-    for key in ("input_shape", "input_markers", "input_switch_notices", "git_enabled", "auto_push"):
+    for key in ("input_shape", "input_switch_stats", "input_markers", "input_switch_notices", "git_enabled", "auto_push"):
         if type(config.get(key, DEFAULTS[key])) is not bool:
             raise ValueError(f"{key} must be a boolean")
     if not isinstance(config["model"], str) or not config["model"].strip():
@@ -827,14 +828,14 @@ def describe_log_for_model(state, stamp=None):
     prepared = parse_timestamp(stamp or now())
     if prepared:
         stamp = prepared.isoformat(timespec="seconds")
-    show_shape = state['settings']['input_shape']
-    if show_shape:
+    show_stats = state['settings']['input_switch_stats']
+    if show_stats:
         lines = [f"This input:#{call}|Prepared:{stamp}"]
     else:
         lines = [f"Knight prepared this input at {stamp}."]
     if previous.get('sent_at'):
         lines.append(f"Knight last sent input to the model at {hud_time(previous['sent_at'])}.")
-    if not show_shape:
+    if not show_stats:
         return "\n".join(lines)
 
     selection = entry_ids_and_switches(state)
@@ -867,7 +868,6 @@ def describe_log_for_model(state, stamp=None):
     elif operations:
         lines.append(f"First switch:{hud_time(activity['first'], prepared)}|Last switch:{hud_time(activity['latest'], prepared)}")
     lines.append(f"Total operations recorded:{activity.get('actions', 0)}")
-    lines.append(context_shape(state))
     return "\n".join(lines)
 
 
@@ -951,7 +951,9 @@ class Session:
             off = attributes.get("off")
             if not isinstance(off, dict) or not all(isinstance(off.get(key), list) for key in ("entry", "command", "output")):
                 raise ValueError("Missing switch lists; no data changed")
-            self.state["settings"] = dict(DEFAULTS, **self.state["settings"])
+            settings = self.state["settings"]
+            settings.setdefault("input_switch_stats", settings.get("input_shape", False))
+            self.state["settings"] = dict(DEFAULTS, **settings)
         else:
             self.state = {
                 "format": 3, "id": uuid4().hex[:8], "created_at": now(),
@@ -1062,6 +1064,8 @@ class Knight:
         s = self.session
         pulse = mode == "PULSE"
         status = [describe_log_for_model(s.state, stamp)]
+        if s.config["input_shape"]:
+            status.append(context_shape(s.state))
         if s.config["input_switch_notices"]:
             status.extend(recent_switch_notices(s.state))
         status.append(HUD_TEMPLATE.format(
