@@ -62,7 +62,6 @@ effort:{effort}
 host:{host} | os:{os} | arch:{arch}
 cwd:{cwd}
 log_directory:{log_directory}
-Knight prepared this input at {timestamp}.
 ========================================"""
 BASH_TOOL = {
     "type": "function", "name": "bash",
@@ -813,37 +812,61 @@ def context_shape_rows(state, width=64):
     return rows
 
 
-def describe_log_for_model(state):
-    selection = entry_ids_and_switches(state)
-    off = set(selection['off'])
+def hud_time(stamp, prepared=None):
+    when = parse_timestamp(stamp)
+    if when is None:
+        return stamp or "?"
+    if prepared and when.date() == prepared.date() and when.utcoffset() == prepared.utcoffset():
+        return when.strftime("%H:%M:%S")
+    return when.isoformat(timespec="seconds")
+
+
+def describe_log_for_model(state, stamp=None):
     call = state['calls'] + 1
     previous = state.get('previous_context', {})
-    lines = [
-        f"Knight prepared input #{call} for the model | Log created: {state.get('created_at', '?')}",
-        f"Whole entries ON: {len(set(selection['entries']) - off)} of {len(selection['entries'])} | "
-        f"Deletion markers ON: {len(set(selection['markers']) - off)} of {len(selection['markers'])}",
+    prepared = parse_timestamp(stamp or now())
+    if prepared:
+        stamp = prepared.isoformat(timespec="seconds")
+    show_shape = state['settings']['input_shape']
+    if show_shape:
+        lines = [f"This input:#{call}|Prepared:{stamp}"]
+    else:
+        lines = [f"Knight prepared this input at {stamp}."]
+    if previous.get('sent_at'):
+        lines.append(f"Knight last sent input to the model at {hud_time(previous['sent_at'])}.")
+    if not show_shape:
+        return "\n".join(lines)
+
+    selection = entry_ids_and_switches(state)
+    off = set(selection['off'])
+    lines += [
+        f"Log created:{hud_time(state.get('created_at'))}",
+        "#=model input number|ID=log entry or marker number",
+        f"Whole entries ON:{len(set(selection['entries']) - off)}/{len(selection['entries'])}|"
+        f"Deletion markers ON:{len(set(selection['markers']) - off)}/{len(selection['markers'])}",
+        "One operation switches one or more whole entries or markers.",
     ]
     if not state['settings'].get('input_markers', True):
         lines.append("Knight omits whole-entry OFF markers and deletion markers from model input.")
-    if 'previous_context' in state:
+    if previous:
         difference = compare_entry_ids_and_switches(previous, selection)
         lines += [
-            "Whole entries and deletion markers in the log both times:",
-            f"  ON for input #{previous['call']}, OFF for input #{call}: {len(difference['off'])}",
-            f"  OFF for input #{previous['call']}, ON for input #{call}: {len(difference['on'])}",
-            f"Entries added: {difference['new']} | deleted: {difference['deleted']}",
+            f"#{previous['call']}→#{call}",
+            f"Entries added:{difference['new']}|deleted:{difference['deleted']}",
+            f"Comparing the same entries and markers:ON→OFF:{len(difference['off'])}|OFF→ON:{len(difference['on'])}",
         ]
     activity = selection['activity']
     baseline = previous.get('activity', {})
-    edits = activity.get('actions', 0) - baseline.get('actions', 0)
+    operations = activity.get('actions', 0) - baseline.get('actions', 0)
     switches = activity.get('switches', 0) - baseline.get('switches', 0)
-    period = f"since Knight prepared input #{previous['call']}" if 'activity' in previous else "since tracking began"
-    lines.append(f"Whole-entry edits {period}: {edits} | Individual ON/OFF changes: {switches}")
-    if edits == 1:
-        lines.append(f"Whole-entry edit at {activity['latest']}")
-    elif edits:
-        lines.append(f"First edit in this period: {activity['first']} | Last edit: {activity['latest']}")
-    lines.append(f"Whole-entry edits recorded in this log: {activity.get('actions', 0)}")
+    if 'activity' not in previous:
+        lines.append("Since tracking began:")
+    lines.append(f"Operations:{operations}|Individual changes including repeats:{switches}")
+    if operations == 1:
+        lines.append(f"Switch time:{hud_time(activity['latest'], prepared)}")
+    elif operations:
+        lines.append(f"First switch:{hud_time(activity['first'], prepared)}|Last switch:{hud_time(activity['latest'], prepared)}")
+    lines.append(f"Total operations recorded:{activity.get('actions', 0)}")
     lines.append(context_shape(state))
     return "\n".join(lines)
 
@@ -854,8 +877,8 @@ def context_shape(state, width=64):
 
 def shape_display(rows):
     lines = [
-        "Log entries, oldest first. Read across, then down. Row labels: first..last group IDs.",
-        "| ON   - OFF   [.] 1–9 deleted IDs   [..] 10–99   [...] 100–999 …   [?] unknown count",
+        "Oldest first, across then down. Each row starts with first ID..last ID.",
+        "| ON - OFF [.] 1–9 deleted IDs [..] 10–99 [...] 100–999 … [?] unknown count",
     ]
     width = len(str(rows[-1][-1][0])) if rows else 0
     for row in rows:
@@ -1038,7 +1061,10 @@ class Knight:
     def status_text_for_model(self, mode, remaining, stamp=None):
         s = self.session
         pulse = mode == "PULSE"
-        return HUD_TEMPLATE.format(
+        status = [describe_log_for_model(s.state, stamp)]
+        if s.config["input_switch_notices"]:
+            status.extend(recent_switch_notices(s.state))
+        status.append(HUD_TEMPLATE.format(
             agent_id=s.state["id"], wrapper=self.wrapper,
             mode="pulse" if pulse else "text",
             response="Bash command or text" if pulse else "text",
@@ -1047,28 +1073,19 @@ class Knight:
             actions_remaining_after_this=remaining - 1 if pulse else 0,
             model=s.config["model"], effort=s.config["effort"],
             host=platform.node(), os=platform.system(), arch=platform.machine(),
-            cwd=s.state["cwd"], log_directory=str(s.path), timestamp=stamp or now(),
-        ) + "\nTo view an image, make Bash output only its absolute PNG, JPEG or WebP path. Knight resends the image until the next user-role message. A copy stays in session.json."
+            cwd=s.state["cwd"], log_directory=str(s.path),
+        ))
+        status.append("To view an image, make Bash output only its absolute PNG, JPEG or WebP path. Knight resends the image until the next user-role message. A copy stays in session.json.")
+        return "\n".join(status)
 
     @with_state_lock
     def body(self, mode="TEXT", remaining=1):
         """Build the dictionary for OpenAI without sending it."""
         c = self.session.config
-        state = self.session.state
         history = self.session.history_for_model()
-        stamp = now()
-        status = []
-        sent_at = state.get("previous_context", {}).get("sent_at")
-        if sent_at:
-            status.append(f"Knight last sent input to the model at {sent_at}.")
-        if c["input_shape"]:
-            status.append(describe_log_for_model(state))
-        if c["input_switch_notices"]:
-            status.extend(recent_switch_notices(state))
-        status.append(self.status_text_for_model(mode, remaining, stamp))
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
-            "instructions": "\n".join(status),
+            "instructions": self.status_text_for_model(mode, remaining),
             "tool_choice": "auto" if mode == "PULSE" else "none",
             "parallel_tool_calls": False,
             "reasoning": {"effort": c["effort"], "context": c["reasoning_context"]},
