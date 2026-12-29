@@ -423,19 +423,49 @@ def make_off_markers(groups, hidden_ids):
         if hidden:
             ids = [g['id'] for g in neighbours]
             word = 'Group' if len(ids) == 1 else 'Groups'
-            markers[ids[0]] = make_text_message(f"[{word} {compact_group_ids(ids)} OFF]", "developer")
+            markers[ids[0]] = make_text_message(f"{word} OFF:{compact_group_ids(ids, ',')}", "developer")
     return markers
 
 
-def round_bash_seconds(text):
-    """Round elapsed seconds in Knight's result, not in the command's stdout."""
+def compact_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def compact_timestamp(stamp):
+    """ISO 8601 basic format. Keep the sign of the UTC offset."""
+    if not parse_timestamp(stamp) or "T" not in stamp:
+        return stamp
+    date, clock = stamp.split("T", 1)
+    return date.replace("-", "") + "T" + clock.replace(":", "")
+
+
+def compact_user_text(kind, text):
+    if kind.startswith("human") and text.startswith("[Human message "):
+        stamp, end, message = text.removeprefix("[Human message ").partition("]\n")
+        short = compact_timestamp(stamp)
+        if end and short != stamp:
+            return f"[Human:{short}]\n{message}"
+    if kind == "peer":
+        try:
+            records, opening, closing = parse_editable_json(text)
+        except ValueError:
+            return text
+        if opening and isinstance(records, list):
+            return opening + compact_json(records) + closing
+    return text
+
+
+def compact_bash_result(text):
+    """Format Knight's metadata, not the command's stdout."""
     try:
         result = json.loads(text)
     except (TypeError, ValueError):
         return text
     if isinstance(result, dict) and "exit" in result and "output" in result and isinstance(result.get("seconds"), float):
         result["seconds"] = round(result["seconds"], 3)
-        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+        if "recorded_at" in result:
+            result["recorded_at"] = compact_timestamp(result["recorded_at"])
+        return compact_json(result)
     return text
 
 
@@ -443,15 +473,21 @@ def prepare_entry_for_model(group, off):
     text = deletion_text(group)
     if text is not None:
         return [make_text_message(text, "developer")]
-    for field in ("Command", "Output"):
-        if group["id"] in off[field.lower()]:
-            for path in command_or_output_paths(group, field):
-                group = replace_text_at_path(group, path, f"[{field} off]")
+    for field in ("command", "output"):
+        if group["id"] not in off[field]:
+            continue
+        for path, data in switchable_fields(group, field):
+            if data:
+                masked = compact_json({**data, field: "[OFF]"})
+                group = replace_text_at_path(group, path[:-1], masked)
+            else:
+                group = replace_text_at_path(group, path, "[Output off]")
     items = without_cache_markers(group["items"])
     if group.get("error") and not any(group["error"] in visible_text(item) for item in items):
         items.append(make_text_message("Recorded error:\n" + group["error"]))
     if group.get("kind") == MODEL_ENTRY and group.get("received_at"):
-        items.append(make_text_message(f"[Response received {group['received_at']}]", "developer"))
+        stamp = compact_timestamp(group["received_at"])
+        items.append(make_text_message(f"Knight received model output:{stamp}", "developer"))
     notice = manual_edit_notice(group)
     if notice:
         items.insert(0, make_text_message(notice, "developer"))
@@ -484,17 +520,20 @@ def prepare_history_by_entry(state):
             item = items[i]
             if item.get("role") == "user":
                 before_latest_user_message = True
+                parts = item.get("content")
+                if isinstance(parts, list) and parts and isinstance(parts[0].get("text"), str):
+                    parts[0]["text"] = compact_user_text(group.get("kind", ""), parts[0]["text"])
             elif before_latest_user_message and reasoning_context == "current_turn" and item.get("type") == "reasoning":
                 del items[i]
             if item.get("type") != "function_call_output":
                 continue
             output = item.get("output")
             if isinstance(output, str):
-                item["output"] = round_bash_seconds(output)
+                item["output"] = compact_bash_result(output)
             elif isinstance(output, list):
                 for index, part in enumerate(output):
                     if part.get("type") == "input_text" and "text" in part:
-                        part["text"] = round_bash_seconds(part["text"])
+                        part["text"] = compact_bash_result(part["text"])
                     elif before_latest_user_message and part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
                             "text": f"[Image already viewed; saved in group {group['id']}]."}
@@ -696,7 +735,7 @@ def context_rows(state):
     return rows
 
 
-def compact_group_ids(ids):
+def compact_group_ids(ids, separator=", "):
     """Combine consecutive IDs without sorting them."""
     runs = []
     for number in ids:
@@ -704,7 +743,7 @@ def compact_group_ids(ids):
             runs[-1][1] = number
         else:
             runs.append([number, number])
-    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
+    return separator.join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
 def marker_rows(group):
@@ -726,22 +765,23 @@ def deletion_text(group):
     if rows is None:
         return None
     ids = sorted({n for row in rows for n in row["ids"]})
-    label = ("group " if len(ids) == 1 else "groups ") + compact_group_ids(ids)
+    word = "group" if len(ids) == 1 else "groups"
+    label = f"Deleted {word}:{compact_group_ids(ids, ',')}"
     if group.get("kind") != "gap":
-        return f"[Deletion record: {label}]"
-    detail = []
+        return label
+    detail = [label]
     starts = [parse_timestamp(row.get("activity_start")) for row in rows]
     ends = [parse_timestamp(row.get("activity_end")) for row in rows]
     if all(starts) and all(ends):
         start, end = min(starts).date().isoformat(), max(ends).date().isoformat()
         dates = start if start == end else f"{start}..{end}"
-        detail.append("initially created " + dates)
+        detail.append("created:" + dates)
     if all(isinstance(row.get("calls"), list) and
            all(type(n) is int and n > 0 for n in row["calls"]) for row in rows):
         calls = sorted({n for row in rows for n in row["calls"]})
         if calls:
-            detail.append("calls " + compact_group_ids(calls))
-    return "[" + "; ".join(["Removed " + label, *detail]) + "]"
+            detail.append("model inputs:" + compact_group_ids(calls, ","))
+    return " ".join(detail)
 
 
 def with_state_lock(method):
@@ -773,13 +813,14 @@ def replace_text_at_path(value, path, text):
     return result
 
 
-def command_or_output_paths(group, field):
-    kind = {"Command": "function_call", "Output": "function_call_output"}[field]
+def switchable_fields(group, field):
+    """Yield the field path and its JSON object, or {} for plain-text output."""
+    kind = {"command": "function_call", "output": "function_call_output"}[field]
     for index, item in enumerate(group["items"]):
         if item.get("type") == kind:
-            _, path, _ = read_command_or_output(item)
+            _, path, data = read_command_or_output(item)
             if path:
-                yield ("items", index, *path)
+                yield ("items", index, *path), data
 
 
 def manual_edit_notice(group):
@@ -1545,7 +1586,7 @@ class Knight:
                 eligible = selected & hidden
                 if value is not True:
                     for n in selected - hidden:
-                        if any(command_or_output_paths(groups[n], key.title())):
+                        if any(switchable_fields(groups[n], key)):
                             eligible.add(n)
             if type(value) is bool:
                 on = eligible if value else set()
