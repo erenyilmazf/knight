@@ -1121,7 +1121,7 @@ def make_context_window(owner):
                     if text and folded:
                         self.expanded[n].add(path or i)
             expanded = self.expanded[n]
-            chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre{white-space:pre-wrap;font-family:monospace;} .body{white-space:pre-wrap;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
+            chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre, .body{white-space:pre-wrap;font-family:monospace;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
             call = input_number(g)
             heading = f"Entry {n}" + (f" · Input #{call}" if call else "")
             label = "Text" if r['context_active'] else "Text if ON"
@@ -1217,6 +1217,7 @@ def make_context_window(owner):
                 dialog.setWindowTitle(f"Edit entry {n} · {title}")
                 dialog.setLabelText("Edit text in the log. Knight will not run the command.")
                 dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
+                dialog.setStyleSheet("QPlainTextEdit { font-family: monospace; }")
                 dialog.setTextValue(editable_text(self.groups[n], path))
                 dialog.setOkButtonText("Save")
                 dialog.resize(min(1000, self.width()), min(700, self.height()))
