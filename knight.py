@@ -1618,7 +1618,8 @@ class Microphone:
         self.process = subprocess.Popen(
             ['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16',
              '--sample-count', str(120 * 16000), str(self.path)],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            start_new_session=True)
 
     def stop(self, keep=False):
         import wave
@@ -1626,20 +1627,22 @@ class Microphone:
             if self.process.poll() is None:
                 self.process.send_signal(signal.SIGINT)
             try:
-                self.process.wait(timeout=4)
+                _, errors = self.process.communicate(timeout=4)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-                self.process.wait()
+                self.process.communicate()
                 if keep:
                     raise ValueError('Recorder did not stop cleanly')
             if keep:
+                if not self.path.is_file():
+                    raise ValueError(errors.decode(errors="replace").strip() or "No recording from pw-record")
                 with wave.open(str(self.path), 'rb') as wav:
                     if not wav.getnframes():
                         raise ValueError('Empty recording')
                 clip = self.path.with_suffix('.ogg')
                 subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(self.path),
                                 '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', str(clip)],
-                               check=True, timeout=10)
+                               stderr=subprocess.PIPE, check=True, timeout=10)
                 return core.read_voice(clip)
         except (wave.Error, EOFError) as error:
             raise ValueError('No usable audio from pw-record') from error
@@ -1693,10 +1696,14 @@ class Knight(core.Knight):
                     self.token_status = str(error)
                     counted = saved
                     continue
-            if any(core.has_voice(item) for item in body['input'] if item.get('role') == 'user'):
-                self.token_status = "Voice active · input tokens counted on F3/F4 only"
-                counted = saved
-                continue
+                if any(core.has_voice(item) for item in reversed(body['input']) if item.get('role') == 'user'):
+                    last = next((g for g in reversed(self.session.state['groups'])
+                                 if isinstance(g.get('input_counted'), int)), None)
+                    self.token_status = "Audio in history · F3/F4 recount"
+                    if last:
+                        self.token_status = f"Last input #{last['call']}: {last['input_counted']:,} tokens · " + self.token_status
+                    counted = saved
+                    continue
             self.token_status = "Input tokens: counting…"
             try:
                 counter.key = self.api.key
@@ -1963,7 +1970,9 @@ class Knight(core.Knight):
             hint = ConditionalContainer(Window(FormattedTextControl(reply_hint), height=1,
                                               style="fg:#ff7070"), filter=Condition(lambda: bool(reply_hint())))
             pinned_reply = ConditionalContainer(HSplit([reply_pane, hint]), filter=~is_done)
-            token_line = Window(FormattedTextControl(lambda: self.token_status), height=1, style="fg:#e6c478")
+            def token_line_text():
+                return self.token_status + (" · excludes voice draft" if mic or self.voice_draft else "")
+            token_line = Window(FormattedTextControl(token_line_text), height=1, style="fg:#e6c478")
             prompt.layout.container = HSplit([pinned_reply, token_line, Window(count_control, height=1, style="fg:#ff7070"), prompt.layout.container])
 
             def toolbar():
