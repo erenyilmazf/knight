@@ -122,6 +122,37 @@ def make_text_message(text, role="user"):
     return {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}
 
 
+VOICE_MODEL = "gpt-6.3-astra"
+VOICE_DIR = Path.home() / ".local/state/knight/voice"
+VOICE_TYPES = {".wav": "audio/wav", ".ogg": "audio/ogg", ".mp3": "audio/mpeg",
+               ".m4a": "audio/mp4", ".webm": "audio/webm"}
+VOICE_PROMPT = "Start with [Transcript] and the speaker's exact words, then respond."
+
+
+def voice_path(name):
+    if not re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]+", name) or Path(name).suffix not in VOICE_TYPES:
+        raise ValueError("Invalid recording name")
+    return VOICE_DIR / name
+
+
+def read_voice(path):
+    path = Path(path).expanduser()
+    suffix = path.suffix.lower()
+    if suffix not in VOICE_TYPES or not path.is_file() or not 0 < path.stat().st_size < 37 * 1024**2:
+        raise ValueError("Choose a nonempty WAV, Ogg, MP3, M4A or WebM under 37 MiB")
+    return suffix, path.read_bytes()
+
+
+def has_voice(item):
+    parts = item.get('content')
+    return isinstance(parts, list) and any(p.get('type') == 'input_audio' for p in parts)
+
+
+def audio_part(suffix, data):
+    encoded = base64.b64encode(data).decode('ascii')
+    return {"type": "input_audio", "audio_url": f"data:{VOICE_TYPES[suffix]};base64,{encoded}"}
+
+
 def format_bash_result(outcome):
     """Return JSON and, for a single image path with exit code 0, the image."""
     result = json.dumps(outcome, ensure_ascii=False)
@@ -228,6 +259,8 @@ class API:
             return self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "replace")
+            if 'data:audio/' in detail:
+                detail = 'OpenAI rejected audio; omitted the echoed recording.'
             # Retrying could charge twice.
             raise APIError(f"HTTP {error.code}: {detail}") from None
         except (urllib.error.URLError, TimeoutError) as error:
@@ -494,7 +527,7 @@ def prepare_entry_for_model(group, off):
     return items
 
 
-def prepare_history_by_entry(state):
+def prepare_history_by_entry(state, *, audio=False):
     groups = state['groups']
     settings = state['settings']
     off = off_by_field(state)
@@ -519,6 +552,12 @@ def prepare_history_by_entry(state):
         for i in range(len(items) - 1, -1, -1):
             item = items[i]
             if item.get("role") == "user":
+                if (audio and not before_latest_user_message and group.get("voice_file")
+                        and settings['model'] == VOICE_MODEL):
+                    path = voice_path(group['voice_file'])
+                    if path.is_symlink() or not path.is_file():
+                        raise ValueError(f"Recording missing for entry {group['id']}. Remove audio or switch it OFF.")
+                    item["content"].append(audio_part(*read_voice(path)))
                 before_latest_user_message = True
                 parts = item.get("content")
                 if isinstance(parts, list) and parts and isinstance(parts[0].get("text"), str):
@@ -1042,7 +1081,7 @@ class Session:
 
     @with_state_lock
     def history_for_model(self):
-        history = prepare_history_by_entry(self.state)
+        history = prepare_history_by_entry(self.state, audio=True)
         off = off_by_field(self.state)
         self.input_groups = {
             g["id"]: entry_eco(g, off) for g, items in zip(self.state["groups"], history)
@@ -1128,9 +1167,12 @@ class Knight:
         """Build the dictionary for OpenAI without sending it."""
         c = self.session.config
         history = self.session.history_for_model()
+        instructions = self.status_text_for_model(mode, remaining)
+        if history and history[-1].get('role') == 'user' and has_voice(history[-1]):
+            instructions += "\n" + VOICE_PROMPT
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
-            "instructions": self.status_text_for_model(mode, remaining),
+            "instructions": instructions,
             "tool_choice": "auto" if mode == "PULSE" else "none",
             "parallel_tool_calls": False,
             "reasoning": {"effort": c["effort"], "context": c["reasoning_context"]},
@@ -1315,16 +1357,63 @@ class Knight:
                 raise
             return False
 
-    def prepare_input_and_entry_ids(self, mode, remaining):
+    def _append_voice(self, voice, *, preview=False):
+        """Build a local F6 preview or save a reference to a private copy of the clip."""
+        s = self.session
+        if s.config['model'] != VOICE_MODEL:
+            raise ValueError(f"Voice needs {VOICE_MODEL}. For text-only models, use a transcript.")
+        suffix, data = voice if isinstance(voice, tuple) else read_voice(voice)
+        if suffix not in VOICE_TYPES or not isinstance(data, bytes) or not data:
+            raise ValueError("Invalid recording")
+        state = dict(s.state)
+        item = make_text_message(f"[Human message {now()}]\n[Voice]")
+        group = s.reserve_entry('human', [item], '', state=state)
+        state['groups'] = [*state['groups'], group]
+        if preview:
+            item['content'].append(audio_part(suffix, data))
+            return state
+        path = voice_path(uuid4().hex + suffix)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        group['voice_file'] = path.name
+        clip = path.open('xb')
+        try:
+            with clip:
+                path.chmod(0o600)
+                clip.write(data)
+            s.save(state)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        print(f"[Voice · group {group['id']} · {len(data):,} bytes]", flush=True)
+
+    @with_state_lock
+    def remove_voice(self, group_id, *, expected=None, expected_attributes=None):
+        group = self._edit_targets([group_id], expected, expected_attributes)[group_id]
+        if not group.get('voice_file'):
+            raise ValueError('No recording in this entry')
+        replacement = group.copy()
+        path = voice_path(replacement.pop('voice_file'))
+        state = self.session.state
+        groups = [replacement if g is group else g for g in state['groups']]
+        self.session.save(dict(state, groups=groups))
+        path.unlink(missing_ok=True)
+        if self.record_git(f'remove audio {group_id}', already_saved=True) is False:
+            raise ValueError('Audio removed; Git recording is still due')
+        return True
+
+    def prepare_input_and_entry_ids(self, mode, remaining, voice=None):
+        if voice is not None:
+            self._append_voice(voice)
         body = self.body(mode, remaining)
         return body, tuple(self.session.input_groups.items()), entry_ids_and_switches(self.session.state)
 
     # Previously app.one() for text.
-    def reply(self):
-        return self.step("TEXT")
+    def reply(self, *, voice=None):
+        """Ask for text. Optional voice is a recording path, e.g. agent.reply(voice='note.wav')."""
+        return self.step("TEXT", voice=voice)
 
     # Previously app.one(mode, remaining).
-    def step(self, mode, remaining=1):
+    def step(self, mode, remaining=1, *, voice=None):
         if mode not in ("TEXT", "PULSE"):
             raise ValueError("Use TEXT or PULSE")
         session = self.session
@@ -1334,7 +1423,7 @@ class Knight:
         try:
             with session.state_lock:
                 settings = dict(session.config)
-                body, input_groups, selection = self.prepare_input_and_entry_ids(mode, remaining)
+                body, input_groups, selection = self.prepare_input_and_entry_ids(mode, remaining, voice)
                 image_calls = {item["call_id"] for item in body["input"]
                                if item.get("type") == "function_call_output"
                                and isinstance(item.get("output"), list)
@@ -1406,6 +1495,8 @@ class Knight:
                 session.state["pending"] = {"stage": "response", "group": group["id"]}
                 session.save()
             text = "\n".join(visible_text(item) for item in output if item.get("type") == "message")
+            if voice is not None and not text.lstrip().startswith('[Transcript]'):
+                print("No [Transcript] heading in model text. Original audio kept locally.", flush=True)
             if text:
                 self.last_reply = f"[Model response to input #{number}]\n{text}"
                 separator = "─ model response ".ljust(shutil.get_terminal_size().columns, "─")
@@ -1701,7 +1792,7 @@ class Knight:
         print(f"{key} = {value}")
 
     # Previously app.run_pulses().
-    def run(self, pulses, suffix=""):
+    def run(self, pulses, suffix="", *, voice=None):
         if type(pulses) is not int or pulses <= 0:
             raise ValueError("Use a positive number of pulses")
         self.pulse_total = pulses
@@ -1709,7 +1800,7 @@ class Knight:
         try:
             self.record_git(f"start run {pulses}" + suffix, push=True, force=True)
             for left in range(pulses, 0, -1):
-                if not self.step("PULSE", left):
+                if not self.step("PULSE", left, voice=voice if left == pulses else None):
                     break
             else:
                 completed = True

@@ -261,6 +261,7 @@ Knight prompts for your API key without displaying it, or reads `OPENAI_API_KEY`
 if you already exported it. Run the same command another day to resume `first`.
 Use `.venv/bin/python -B knight.py --list` to list log names.
 
+- **F2** records up to two minutes with `pw-record` and `ffmpeg` (GPT-6.3 Astra). **Enter** stops. **Esc** discards. Only **F3** or **F4** submits the draft.
 - **Enter** saves what you typed. **F3** asks for a text response.
 - **Tab** selects the Pulses field; **F4** starts a run. Each pulse lets the model return text or a Bash command.
 - **F5** shows the last reply, **F6** opens context, **F7** adds files.
@@ -295,6 +296,10 @@ agent.record("hello")  # Save a human message without calling the model.
 agent.reply()          # Ask for text only.
 agent.run(pulses=5)    # Run five pulses. The model can return text or a Bash command.
 ```
+
+For an existing recording, use `agent.reply(voice="clip.wav")` or `agent.run(pulses=3, voice="clip.wav")`.
+Knight sends audio to OpenAI for counting and generation until the next enabled user message. It asks Astra to start its reply with `[Transcript]`.
+Knight stores the recording under `~/.local/state/knight/voice/`, outside the log. F6 → Remove audio or `agent.remove_voice(entry_id)` deletes that copy, not the reply or your original file. Git cannot recover the audio.
 
 `agent.show_context()` lists entries. `agent.body()["input"]` shows the selected history.
 Ctrl-D exits Knight.

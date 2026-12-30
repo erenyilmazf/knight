@@ -20,6 +20,7 @@ import hashlib
 import select
 import socket
 import stat
+import subprocess
 import struct
 import threading
 from pathlib import Path
@@ -324,6 +325,8 @@ def context_sections(group, with_targets=False):
     notice = core.manual_edit_notice(group)
     if notice:
         add("Human edits", notice, False)
+    if group.get('voice_file'):
+        add('Local recording · ' + group['voice_file'], '', False, ('voice_file',))
     collect(group.get("items", []), ("items",))
     if isinstance(group.get("raw_output"), str):
         add("raw_output · complete copy in log", group["raw_output"], True, ("raw_output",))
@@ -855,8 +858,10 @@ def make_context_window(owner):
                     agent.session = copy.copy(agent.session)
                     agent.session.state, _ = agent._edited_switches(
                         self.edits, self.fingerprints, self.original['attributes'])
+                    if agent.voice_draft is not None:
+                        agent.session.state = agent._append_voice(agent.voice_draft, preview=True)
                     body = dict(agent.body(), stream=True)
-            except (ValueError, KeyboardInterrupt) as error:
+            except (OSError, ValueError, KeyboardInterrupt) as error:
                 self.footer.setText(str(error) or 'Preview interrupted.')
                 return
             dialog = QDialog(self)
@@ -1138,13 +1143,13 @@ def make_context_window(owner):
             chunks.append(f"<p>{esc(heading)}</p>")
             for index, (title, text, folded, path) in enumerate(self.parts[n]):
                 editable = path is not None
-                image = path is not None and path[-1] == 'image_url'
-                action = 'Remove image' if image else 'Edit'
+                actions = {'image_url': 'Remove image', 'voice_file': 'Remove audio'}
+                action = actions.get(path[-1], 'Edit') if editable else None
                 edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
                 field = title.partition(' · ')[0]
                 if field in r['field_bytes'] and (not r['context_active'] or r[field.lower() + '_off']):
                     title = 'Text OFF in input · ' + title
-                if not text and (not editable or image):
+                if not text and action != 'Edit':
                     chunks.append(f"<p><i>{esc(title)}</i>{edit_link}</p>"); continue
                 opened = not folded or (path or index) in expanded or (query and query in text.casefold())
                 if folded:
@@ -1204,6 +1209,13 @@ def make_context_window(owner):
                 return False
             title, _, _, path = self.parts[n][index]
             if path is None:
+                return False
+            if path == ('voice_file',):
+                answer = QMessageBox.question(self, "Remove audio", f"Delete the local recording for entry {n}? "
+                    "Git doesn't back up the audio. The model's text stays.",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
+                if answer == QMessageBox.StandardButton.Yes:
+                    return self.change_context(partial(self.owner.remove_voice, n))
                 return False
             if path[-1] == 'image_url':
                 answer = QMessageBox.question(self, "Remove image", f"Remove this image from entry {n}?\n"
@@ -1297,8 +1309,10 @@ def make_context_window(owner):
             kinds = {}
             for n in ids:
                 k = self.groups[n]['kind']; kinds[k] = kinds.get(k, 0) + 1
+            audio = sum('voice_file' in self.groups[n] for n in ids)
+            warning = f"Delete {audio} local recording(s) permanently. Git has no audio backup.\n" if audio else ""
             box.setInformativeText(", ".join(f"{k}: {v}" for k, v in kinds.items()) +
-                "\nWhole entries are removed, including their commands and results.\n" + self.checkpoint_message())
+                "\nWhole entries are removed, including their commands and results.\n" + warning + self.checkpoint_message())
             box.setDetailedText("\n".join(f"Entry {n}: {context_reading_preview(self.parts[n])}" for n in ids))
             box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
             box.button(QMessageBox.StandardButton.Yes).setText("Delete")
@@ -1595,19 +1609,58 @@ class PulseControl:
 
 
 # Previously App(core.App).
+class Microphone:
+    def __init__(self):
+        if not core.shutil.which('ffmpeg'):
+            raise OSError('Install ffmpeg before using F2')
+        self.folder = core.TemporaryDirectory()
+        self.path = Path(self.folder.name) / 'voice.wav'
+        self.process = subprocess.Popen(
+            ['pw-record', '--rate', '16000', '--channels', '1', '--format', 's16',
+             '--sample-count', str(120 * 16000), str(self.path)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, start_new_session=True)
+
+    def stop(self, keep=False):
+        import wave
+        try:
+            if self.process.poll() is None:
+                self.process.send_signal(signal.SIGINT)
+            try:
+                self.process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+                if keep:
+                    raise ValueError('Recorder did not stop cleanly')
+            if keep:
+                with wave.open(str(self.path), 'rb') as wav:
+                    if not wav.getnframes():
+                        raise ValueError('Empty recording')
+                clip = self.path.with_suffix('.ogg')
+                subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-i', str(self.path),
+                                '-c:a', 'libopus', '-b:a', '24k', '-application', 'voip', str(clip)],
+                               check=True, timeout=10)
+                return core.read_voice(clip)
+        except (wave.Error, EOFError) as error:
+            raise ValueError('No usable audio from pw-record') from error
+        finally:
+            self.folder.cleanup()
+
+
 class Knight(core.Knight):
     wrapper = "knight.py"
 
     def __init__(self, session):
         super().__init__(session)
         self.endpoint = PulseControl(session)
+        self.voice_draft = None
 
-    def prepare_input_and_entry_ids(self, mode, remaining):
+    def prepare_input_and_entry_ids(self, mode, remaining, voice=None):
         self.session.receive_wire()
-        return super().prepare_input_and_entry_ids(mode, remaining)
+        return super().prepare_input_and_entry_ids(mode, remaining, voice)
 
     # Previously app.one(mode, remaining).
-    def step(self, mode, remaining=1):
+    def step(self, mode, remaining=1, *, voice=None):
         if mode == "PULSE" and self.endpoint.running:
             done = self.pulse_total - remaining
             self.endpoint.progress(done, self.session.state['calls'])
@@ -1616,7 +1669,7 @@ class Knight(core.Knight):
             self.endpoint.progress(done + 1, self.session.state['calls'])
         self.save_queued_messages()
         try:
-            return super().step(mode, remaining)
+            return super().step(mode, remaining, voice=voice)
         finally:
             self.save_queued_messages()
 
@@ -1634,7 +1687,16 @@ class Knight(core.Knight):
                     continue  # Wait for a pause in edits before counting.
                 if saved == counted:
                     continue
-                body = self.body()
+                try:
+                    body = self.body()
+                except (ValueError, OSError) as error:
+                    self.token_status = str(error)
+                    counted = saved
+                    continue
+            if any(core.has_voice(item) for item in body['input'] if item.get('role') == 'user'):
+                self.token_status = "Voice active · input tokens counted on F3/F4 only"
+                counted = saved
+                continue
             self.token_status = "Input tokens: counting…"
             try:
                 counter.key = self.api.key
@@ -1672,7 +1734,7 @@ class Knight(core.Knight):
         group = groups[group_id]
         path = tuple(path)
         targets = {p: title for title, _, _, p in context_sections(group, with_targets=True) if p is not None}
-        if path not in targets:
+        if path not in targets or path == ('voice_file',):
             raise ValueError("Choose an editable text section")
         if path[-1] == 'image_url':
             if text is not None:
@@ -1710,11 +1772,14 @@ class Knight(core.Knight):
         if 'context_changes' in previous:
             state['context_changes'] = {k: [n for n in ids if n not in selected]
                                         for k, ids in previous['context_changes'].items()}
+        audio = [core.voice_path(g['voice_file']) for g in selected.values() if 'voice_file' in g]
         self._save_context_change(state, 'after ' + event, push)
+        for path in audio:
+            path.unlink(missing_ok=True)
         print('Deleted selection:', ', '.join(map(str, sorted(selected))))
 
     # Previously app.run_pulses().
-    def run(self, pulses, job=None):
+    def run(self, pulses, job=None, *, voice=None):
         if type(pulses) is not int or pulses <= 0:
             raise ValueError("Use a positive number of pulses")
         self.first_call = self.session.state['calls']
@@ -1722,7 +1787,7 @@ class Knight(core.Knight):
             with self.endpoint.lock:
                 self.endpoint.running = dict(count=pulses, pulse=0, request_id='local')
         suffix = '' if job is None else f" | human-control {job['request_id']}"
-        return super().run(pulses, suffix)
+        return super().run(pulses, suffix, voice=voice)
 
     def finish_run(self, pulses, suffix, completed):
         calls = self.session.state['calls']
@@ -1779,9 +1844,48 @@ class Knight(core.Knight):
                 python_mode = not python_mode
                 event.app.invalidate()
             calls = Buffer(document=Document('10'), multiline=False)
+            mic = None
+            @bindings.add('f2')
+            def record_voice(event):
+                nonlocal mic
+                if mic or self.voice_draft:
+                    return
+                if self.session.config['model'] != core.VOICE_MODEL:
+                    print(f'F2 needs {core.VOICE_MODEL}. No recording started.', flush=True)
+                    return
+                try:
+                    mic = Microphone()
+                except OSError as error:
+                    print('Microphone:', error, flush=True)
+
+            @bindings.add('enter', filter=Condition(lambda: mic is not None), eager=True)
+            def finish_recording(event):
+                nonlocal mic
+                try:
+                    self.voice_draft = mic.stop(keep=True)
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    print('Voice:', error, flush=True)
+                finally:
+                    mic = None
+
+            @bindings.add('escape', filter=Condition(lambda: bool(mic or self.voice_draft)), eager=True)
+            def discard_recording(event):
+                nonlocal mic
+                if mic:
+                    mic.stop()
+                    mic = None
+                self.voice_draft = None
+                print('Voice discarded.', flush=True)
+
+            def submit(action):
+                if mic:
+                    return
+                actions.put(partial(action, voice=self.voice_draft))
+                self.voice_draft = None
+
             @bindings.add('f3')
             def reply(event):
-                actions.put(self.reply)
+                submit(self.reply)
             @bindings.add('f5')
             def show_last_reply(event):
                 heading, newline, text = self.last_reply.partition("\n")
@@ -1801,7 +1905,7 @@ class Knight(core.Knight):
                     print('Pulses must be a positive integer.', flush=True)
                     event.app.layout.focus(calls)
                     return
-                actions.put(partial(self.run, pulses=count))
+                submit(partial(self.run, pulses=count))
             @bindings.add('tab')
             def switch_field(event):
                 event.app.layout.focus(prompt.default_buffer if event.app.layout.has_focus(calls) else calls)
@@ -1863,12 +1967,17 @@ class Knight(core.Knight):
             prompt.layout.container = HSplit([pinned_reply, token_line, Window(count_control, height=1, style="fg:#ff7070"), prompt.layout.container])
 
             def toolbar():
+                if mic:
+                    status = 'Mic ON' if mic.process.poll() is None else 'Mic stopped'
+                    return f'{status} | Enter: finish | Esc: discard | 2 min max'
+                if self.voice_draft:
+                    return 'Voice ready locally | F3: send for reply | F4: send and run | Esc: discard'
                 state = 'working' if working.is_set() else 'ready'
                 with self.endpoint.lock:
                     run = self.endpoint.running
                     progress = f"Pulse {run['pulse']}/{run['count']}" if run else state
                 mode = "Python" if python_mode else "Text"
-                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | Tab pulses | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
+                return f"{self.session.path.name} / {self.session.state['id']} | {mode} | {progress} | waiting: {actions.qsize()} | Tab pulses | F2 mic | F3 reply | F4 run | F5 Show last reply | F6 context | F7 Add files | F8 Python"
 
             def wake(context):
                 while not context.input_is_ready():
@@ -1904,7 +2013,9 @@ class Knight(core.Knight):
                         except EOFError:
                             break
                         except KeyboardInterrupt:
-                            if working.is_set():
+                            if mic or self.voice_draft:
+                                discard_recording(None)
+                            elif working.is_set():
                                 os.kill(os.getpid(), signal.SIGINT)
                             else:
                                 if python_mode:
@@ -1913,12 +2024,15 @@ class Knight(core.Knight):
                         except (ValueError, OSError, core.APIError) as error:
                             print("Error:", error, flush=True)
                 finally:
+                    if mic:
+                        mic.stop()
+                    self.voice_draft = None
                     closed.set()
                     self.pause = True
                     self.endpoint.handle({'session_id': self.session.state['id'], 'op': 'pause'})
 
         self.status()
-        print("F3 replies. Tab edits Pulses; F4 starts a run. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (agent/session); Ctrl-D closes.", flush=True)
+        print("F2 mic: Enter finishes, Esc discards. F3 replies. Tab edits Pulses; F4 starts a run. F5 Show last reply; PgUp/PgDn scroll the pinned reply. F6 context; F7 Add files; F8 Python (agent/session); Ctrl-D closes.", flush=True)
         threading.Thread(target=self.watch_input_tokens, args=(closed,),
                          name='knight-token-count', daemon=True).start()
         reader = threading.Thread(target=read_input, name='knight-terminal')
