@@ -1790,7 +1790,7 @@ class Knight(core.Knight):
             @bindings.add('pagedown')
             def scroll_reply(event):
                 direction = -1 if event.key_sequence[0].key == 'pageup' else 1
-                reply_pane.vertical_scroll = max(0, reply_pane.vertical_scroll + direction * max(1, reply_height() - 1))
+                reply_pane.vertical_scroll = max(0, reply_pane.vertical_scroll + direction)
             @bindings.add('f4')
             def run(event):
                 try:
