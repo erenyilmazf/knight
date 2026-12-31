@@ -257,13 +257,12 @@ def editable_text(group, path):
     return value
 
 
-def context_sections(group, with_targets=False):
-    """Return text for the reader, optionally with the path to each editable field."""
+def context_sections(group):
+    """F6 sections: (title, text, folded, path or None)."""
     marker = core.deletion_text(group)
     if marker is not None:
-        rows = [("Removed content" if group.get("kind") == "gap" else "Deletion record", marker, False, None),
-                ("Deletion details", deletion_details(group), True, None)]
-        return rows if with_targets else [row[:3] for row in rows]
+        title = "Removed content" if group.get("kind") == "gap" else "Deletion record"
+        return [(title, marker, False, None), ("Deletion details", deletion_details(group), True, None)]
     sections = []
     def add(title, text, folded, path=None):
         sections.append((title, text, folded, path))
@@ -341,7 +340,7 @@ def context_sections(group, with_targets=False):
             add(f"{label} · {len(core.payload_bytes(partial))/1024:,.1f} KiB stored (opaque)", "", True)
     if group.get("error"):
         add("Recorded error", str(group['error']), False)
-    return sections if with_targets else [row[:3] for row in sections]
+    return sections
 
 
 def context_reading_preview(sections):
@@ -991,7 +990,7 @@ def make_context_window(owner):
                 largest_field = 1
                 for n, group in self.groups.items():
                     sizes = self.rows[n]['field_bytes']
-                    self.parts[n] = context_sections(group, with_targets=True)
+                    self.parts[n] = context_sections(group)
                     text = "\n".join(part[1] for part in self.parts[n])
                     self.terms[n] = (self.rows[n]['label'] + "\n" + text).casefold()
                     largest_field = max(largest_field, max(sizes.values(), default=0))
@@ -1608,7 +1607,6 @@ class PulseControl:
             print(f"Cancelled queued run {pending['request_id']}; console control closed.", flush=True)
 
 
-# Previously App(core.App).
 class Microphone:
     def __init__(self):
         if not core.shutil.which('ffmpeg'):
@@ -1662,7 +1660,6 @@ class Knight(core.Knight):
         self.session.receive_wire()
         return super().prepare_input_and_entry_ids(mode, remaining, voice)
 
-    # Previously app.one(mode, remaining).
     def step(self, mode, remaining=1, *, voice=None):
         if mode == "PULSE" and self.endpoint.running:
             done = self.pulse_total - remaining
@@ -1740,7 +1737,7 @@ class Knight(core.Knight):
         groups = self._edit_targets([group_id], expected, expected_attributes)
         group = groups[group_id]
         path = tuple(path)
-        targets = {p: title for title, _, _, p in context_sections(group, with_targets=True) if p is not None}
+        targets = {p: title for title, _, _, p in context_sections(group) if p is not None}
         if path not in targets or path == ('voice_file',):
             raise ValueError("Choose an editable text section")
         if path[-1] == 'image_url':
@@ -1785,7 +1782,6 @@ class Knight(core.Knight):
             path.unlink(missing_ok=True)
         print('Deleted selection:', ', '.join(map(str, sorted(selected))))
 
-    # Previously app.run_pulses().
     def run(self, pulses, job=None, *, voice=None):
         if type(pulses) is not int or pulses <= 0:
             raise ValueError("Use a positive number of pulses")

@@ -1119,7 +1119,6 @@ class Session:
         self.lock.close()
 
 
-# Previously app = App(session).
 class Knight:
     wrapper = "terminal_knight.py"
 
@@ -1407,12 +1406,10 @@ class Knight:
         body = self.body(mode, remaining)
         return body, tuple(self.session.input_groups.items()), entry_ids_and_switches(self.session.state)
 
-    # Previously app.one() for text.
     def reply(self, *, voice=None):
         """Ask for text. Optional voice is a recording path, e.g. agent.reply(voice='note.wav')."""
         return self.step("TEXT", voice=voice)
 
-    # Previously app.one(mode, remaining).
     def step(self, mode, remaining=1, *, voice=None):
         if mode not in ("TEXT", "PULSE"):
             raise ValueError("Use TEXT or PULSE")
@@ -1573,7 +1570,6 @@ class Knight:
         colour = "38;2;230;196;120" if kind.startswith("human") else "38;2;110;195;180"
         return terminal_style(colour) + f"\n[{kind} · group {group['id']}]\n{text}" + terminal_style("0")
 
-    # Previously app.say().
     def record(self, text, kind="human"):
         display = self.save_message(text, kind)
         if display:
@@ -1791,7 +1787,6 @@ class Knight:
         self.api.timeout = config["api_timeout"]
         print(f"{key} = {value}")
 
-    # Previously app.run_pulses().
     def run(self, pulses, suffix="", *, voice=None):
         if type(pulses) is not int or pulses <= 0:
             raise ValueError("Use a positive number of pulses")
