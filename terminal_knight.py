@@ -440,14 +440,13 @@ def recent_switch_notices(state):
             if entry['id'] in restored:
                 target = markers if marker_rows(entry) else entries
                 target.append(entry['id'])
-    for label, ids in [('Memory', entries), ('Deletion marker', markers)]:
+    for ids, one, many in [(entries, 'Entry', 'Entries'), (markers, 'Deletion marker', 'Deletion markers')]:
         if ids:
-            word = 'group' if len(ids) == 1 else 'groups'
-            notices.append(f"[{label} recently turned on: {word} {compact_entry_ids(ids)}]")
+            notices.append(f"[{one if len(ids) == 1 else many} switched ON:{compact_entry_ids(ids)}]")
     hidden = set(changes.get('off', [])) & off
     if hidden:
         word = 'entry' if len(hidden) == 1 else 'entries'
-        notices.append(f"[Memory recently turned off: {len(hidden)} {word}]")
+        notices.append(f"[{len(hidden)} {word} switched OFF]")
     return notices
 
 
@@ -456,7 +455,7 @@ def make_off_markers(entries, hidden_ids):
     for hidden, neighbours in groupby(entries, lambda entry: entry['id'] in hidden_ids):
         if hidden:
             ids = [g['id'] for g in neighbours]
-            word = 'Group' if len(ids) == 1 else 'Groups'
+            word = 'Entry' if len(ids) == 1 else 'Entries'
             markers[ids[0]] = make_text_message(f"{word} OFF:{compact_entry_ids(ids, ',')}", "developer")
     return markers
 
@@ -521,7 +520,8 @@ def prepare_entry_for_model(entry, off):
         items.append(make_text_message("Recorded error:\n" + entry["error"]))
     if entry.get("kind") in (MODEL_ENTRY, NO_RESPONSE) and entry.get("received_at"):
         stamp = compact_timestamp(entry["received_at"])
-        items.append(make_text_message(f"Knight received model output:{stamp}", "developer"))
+        source = "model response" if entry["kind"] == MODEL_ENTRY else "OpenAI error"
+        items.append(make_text_message(f"Knight received {source}:{stamp}", "developer"))
     notice = manual_edit_notice(entry)
     if notice:
         items.insert(0, make_text_message(notice, "developer"))
@@ -576,7 +576,7 @@ def prepare_history_by_entry(state, *, audio=False):
                         part["text"] = compact_bash_result(part["text"])
                     elif before_latest_user_message and part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
-                            "text": f"[Image already viewed; saved in group {entry['id']}]."}
+                            "text": f"[Image already viewed; saved in entry {entry['id']}]."}
         history.append(items)
     history.reverse()
     if settings['cache_mode'] == 'explicit':
@@ -809,7 +809,7 @@ def deletion_text(entry):
     if rows is None:
         return None
     ids = sorted({n for row in rows for n in row["ids"]})
-    word = "group" if len(ids) == 1 else "groups"
+    word = "entry" if len(ids) == 1 else "entries"
     label = f"Deleted {word}:{compact_entry_ids(ids, ',')}"
     if entry.get("kind") != "gap":
         return label
@@ -915,9 +915,9 @@ def describe_log_for_model(state, stamp=None):
         stamp = prepared.isoformat(timespec="seconds")
     show_stats = state['settings']['input_switch_stats']
     if show_stats:
-        lines = [f"This input:#{number}|Prepared:{stamp}"]
+        lines = [f"Input to model #{number}|Prepared:{stamp}"]
     else:
-        lines = [f"Knight prepared this input at {stamp}."]
+        lines = [f"Input to model prepared:{stamp}"]
     if previous.get('sent_at'):
         lines.append(f"Knight last sent input to the model at {hud_time(previous['sent_at'])}.")
     if not show_stats:
@@ -927,7 +927,7 @@ def describe_log_for_model(state, stamp=None):
     off = set(selection['off'])
     lines += [
         f"Log created:{hud_time(state.get('created_at'))}",
-        "#=model input number|ID=log entry or marker number",
+        "#=input to model|ID=entry or marker",
         f"Whole entries ON:{len(set(selection['entries']) - off)}/{len(selection['entries'])}|"
         f"Deletion markers ON:{len(set(selection['markers']) - off)}/{len(selection['markers'])}",
         "One operation switches one or more whole entries or markers.",
