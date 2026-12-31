@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-only
-"""Move a full Knight session (format 1 or 2) to format 3. Preview unless --write is given."""
+"""Rename Knight log fields (formats 1–3 to 4). Preview unless --write is given."""
 import argparse
 import fcntl
 import json
@@ -15,7 +15,7 @@ def convert_v1(state):
     groups = state['groups']
     ids = {g['id'] for g in groups}
     if len(ids) != len(groups) or any(type(n) is not int or n < 1 for n in ids):
-        raise ValueError('Expected unique positive group IDs')
+        raise ValueError('Expected unique positive entry IDs')
     hidden = state.get('off_groups', [])
     if not isinstance(hidden, list) or any(type(n) is not int for n in hidden):
         raise ValueError('Invalid off_groups list')
@@ -32,15 +32,15 @@ def convert_v1(state):
     return result
 
 
-def convert(state):
+def convert_v2(state):
     if state.get('format') == 1:
         state = convert_v1(state)
     if state.get('format') != 2 or 'attributes' in state:
-        raise ValueError('Expected a format 1 or 2 Knight session without attributes')
+        raise ValueError('Expected a format 1 or 2 Knight log without attributes')
     groups, off = state['groups'], state['off']
     ids = {g['id'] for g in groups}
     if len(ids) != len(groups) or any(type(n) is not int or n < 1 for n in ids):
-        raise ValueError('Expected unique positive group IDs')
+        raise ValueError('Expected unique positive entry IDs')
     for field in ('entry', 'command', 'output'):
         if not isinstance(off[field], list) or any(type(n) is not int or n not in ids for n in off[field]):
             raise ValueError(f'Invalid {field} switch list')
@@ -50,6 +50,42 @@ def convert(state):
     result = dict(state, format=3)
     result['attributes'] = {'off': result.pop('off'), 'labels': labels}
     result['groups'] = [{k: v for k, v in g.items() if k != 'label'} for g in groups]
+    return result
+
+
+def renamed(record, **names):
+    result = {names.get(k, k): v for k, v in record.items()}
+    if len(result) != len(record):
+        raise ValueError('Conflicting old and new field names; nothing changed')
+    return result
+
+
+def convert_entry(old):
+    entry = renamed(old, call='model_input_number', input_counted='input_tokens_counted')
+    if entry['kind'] == 'request':
+        answered = entry.get('status') == 'completed' or entry.get('partial_output')
+        entry['kind'] = 'model_response' if answered else 'no_response_recorded'
+    for key in ('gap_rows', 'deletion_rows'):
+        if key in entry:
+            entry[key] = [renamed(row, call='last_model_input_number', calls='model_input_numbers')
+                          for row in entry[key]]
+    return entry
+
+
+def convert(state):
+    if state.get('format') in (1, 2):
+        state = convert_v2(state)
+    if state.get('format') != 3 or 'attributes' not in state:
+        raise ValueError('Expected Knight log format 1, 2 or 3')
+    result = renamed(state, groups='entries', next_group_id='next_entry_id', calls='last_model_input_number')
+    if type(result.get('last_model_input_number')) is not int:
+        raise ValueError('Missing model input counter; nothing changed')
+    result['entries'] = [convert_entry(entry) for entry in state['groups']]
+    if 'previous_context' in state:
+        result['previous_context'] = renamed(state['previous_context'], call='model_input_number')
+    if state.get('pending'):
+        result['pending'] = renamed(state['pending'], group='entry_id')
+    result['format'] = 4
     return result
 
 
@@ -83,7 +119,7 @@ def main():
             old = json.loads(path.read_bytes())
             new = convert(old)
     except BlockingIOError:
-        parser.error('Session is open. Close Knight first; nothing changed.')
+        parser.error('Log open in Knight. Close it first; nothing changed.')
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.error(str(error))
     attributes = new['attributes']

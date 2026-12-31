@@ -22,10 +22,10 @@ two wrappers. knight.py and agent.py.
 
 Blue and Yellow each run their own controller in grSim. In the game below, Blue leads 6–5 but notices it keeps braking just before contact. It changes one line of its controller while play continues, then tells Yellow what it changed.
 
-Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · groups `1582–1583`, API calls `1129–1130`.
+Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · entries `1582–1583`, inputs to model `#1129–#1130`.
 
 ```text
-Group 1582 · API 1129 · Content: 3.3 KiB · Reasoning: 0.0 KiB · Command switch ON (783 B saved) · Output switch ON (1,275 B saved)
+Entry 1582 · Response from model to input #1129 · Content: 3.3 KiB · Reasoning: 0.0 KiB · Command switch ON (783 B saved) · Output switch ON (1,275 B saved)
 Response received
 2026-10-11T07:44:47.889+11:00
 Tier requested: fast
@@ -81,7 +81,7 @@ EL@f56e3dd
 
 ==================================================================================================================================
 
-Group 1583 · API 1130 · Content: 3.5 KiB · Reasoning: 0.0 KiB · Command switch ON (1,501 B saved) · Output switch ON (895 B saved)
+Entry 1583 · Response from model to input #1130 · Content: 3.5 KiB · Reasoning: 0.0 KiB · Command switch ON (1,501 B saved) · Output switch ON (895 B saved)
 Response received
 2026-10-11T07:45:02.719+11:00
 Tier requested: fast
@@ -311,6 +311,14 @@ Both consoles share `session.json`. Knight records new logs in local Git commits
 ## What Knight sends to OpenAI
 
 Knight sends the selected history in `input` and the current HUD in `instructions`.
+An entry ID identifies a record in `session.json`. For example, entry 1582 holds
+the response to input #1129 and the Bash result. A later input can include that entry.
+
+Close Knight before upgrading an older log. Run `python3 tools/convert_selection.py PATH/TO/session.json`
+to preview, then repeat with `--write`. Format 4 renames `groups` to `entries`, `call`
+to `model_input_number`, and `calls` to `last_model_input_number`. F8 reports `COMMAND`
+instead of `TOOL`. Older consoles cannot open format 4.
+
 Switch an entry off and the model sees a marker in its place. The entry stays in
 `session.json`, so you can switch it back on later.
 
