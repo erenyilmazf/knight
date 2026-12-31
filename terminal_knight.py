@@ -29,8 +29,7 @@ import urllib.request
 from uuid import uuid4
 
 VERSION = '0.2'
-MODEL_ENTRY = "model_response"
-NO_RESPONSE = "no_response_recorded"
+MODEL_ENTRY = "request"  # Log tag for a reply, partial reply or error.
 API_ROOT = "https://api.openai.com/v1"
 DEFAULTS = {
     "input_shape": False,
@@ -347,25 +346,25 @@ def off_by_field(state):
     return {field: set(ids) for field, ids in state['attributes']['off'].items()}
 
 
-def entry_eco(entry, off):
-    n = entry["id"]
-    types = {item.get("type") for item in entry["items"]}
-    enabled = int(n not in off["entry"])
+def entry_eco(group, off):
+    n = group["id"]
+    types = {item.get("type") for item in group["items"]}
+    entry = int(n not in off["entry"])
     command = int(n not in off["command"]) if "function_call" in types else "-"
     output = int(n not in off["output"]) if "function_call_output" in types else "-"
-    return f"{enabled}{command}{output}"
+    return f"{entry}{command}{output}"
 
 
 def hidden_entry_ids(state):
     hidden = set(state['attributes']['off']['entry'])
-    return {g['id'] for g in state['entries'] if g['id'] in hidden}
+    return {g['id'] for g in state['groups'] if g['id'] in hidden}
 
 
 def entry_ids_and_switches(state):
     entries, markers = [], []
-    for entry in state['entries']:
-        ids = entries if marker_rows(entry) is None else markers
-        ids.append(entry['id'])
+    for group in state['groups']:
+        ids = entries if marker_rows(group) is None else markers
+        ids.append(group['id'])
     return {'entries': entries, 'markers': markers, 'off': sorted(hidden_entry_ids(state)),
             'activity': dict(state.get('context_activity', {}))}
 
@@ -388,7 +387,7 @@ def record_switches_for_next_input(state, previous=None):
         # Before the first model input, use the switches before this edit.
         if previous is None and 'context_changes' not in state:
             return
-        ids = {g['id'] for g in state['entries']}
+        ids = {g['id'] for g in state['groups']}
         hidden = hidden_entry_ids(state)
         pending = state.get('context_changes', {})
         on = set(pending.get('on', [])) & (ids - hidden)
@@ -436,26 +435,28 @@ def recent_switch_notices(state):
     notices = []
     entries, markers = [], []
     if restored:
-        for entry in state['entries']:
-            if entry['id'] in restored:
-                target = markers if marker_rows(entry) else entries
-                target.append(entry['id'])
-    for ids, one, many in [(entries, 'Entry', 'Entries'), (markers, 'Deletion marker', 'Deletion markers')]:
+        for group in state['groups']:
+            if group['id'] in restored:
+                target = markers if marker_rows(group) else entries
+                target.append(group['id'])
+    for label, ids in [('Memory', entries), ('Deletion marker', markers)]:
         if ids:
-            notices.append(f"[{one if len(ids) == 1 else many} switched ON:{compact_entry_ids(ids)}]")
+            word = 'group' if len(ids) == 1 else 'groups'
+            notices.append(f"[{label} recently turned on: {word} {compact_group_ids(ids)}]")
     hidden = set(changes.get('off', [])) & off
     if hidden:
-        notices.append(f"[Entries or deletion markers switched OFF:{len(hidden)}]")
+        word = 'entry' if len(hidden) == 1 else 'entries'
+        notices.append(f"[Memory recently turned off: {len(hidden)} {word}]")
     return notices
 
 
-def make_off_markers(entries, hidden_ids):
+def make_off_markers(groups, hidden_ids):
     markers = {}
-    for hidden, neighbours in groupby(entries, lambda entry: entry['id'] in hidden_ids):
+    for hidden, neighbours in groupby(groups, lambda group: group['id'] in hidden_ids):
         if hidden:
             ids = [g['id'] for g in neighbours]
-            word = 'Entry' if len(ids) == 1 else 'Entries'
-            markers[ids[0]] = make_text_message(f"{word} OFF:{compact_entry_ids(ids, ',')}", "developer")
+            word = 'Group' if len(ids) == 1 else 'Groups'
+            markers[ids[0]] = make_text_message(f"{word} OFF:{compact_group_ids(ids, ',')}", "developer")
     return markers
 
 
@@ -471,23 +472,20 @@ def compact_timestamp(stamp):
     return date.replace("-", "") + "T" + clock.replace(":", "")
 
 
-def compact_user_text(entry, text):
-    kind = entry["kind"]
-    heading = entry_heading(entry)
+def compact_user_text(kind, text):
     if kind.startswith("human") and text.startswith("[Human message "):
         stamp, end, message = text.removeprefix("[Human message ").partition("]\n")
         short = compact_timestamp(stamp)
         if end and short != stamp:
-            return f"[{heading}:{short}]\n{message}"
+            return f"[Human:{short}]\n{message}"
     if kind == "peer":
         try:
             records, opening, closing = parse_editable_json(text)
         except ValueError:
-            pass
-        else:
-            if opening and isinstance(records, list):
-                text = opening + compact_json(records) + closing
-    return f"[{heading}]\n{text}"
+            return text
+        if opening and isinstance(records, list):
+            return opening + compact_json(records) + closing
+    return text
 
 
 def compact_bash_result(text):
@@ -504,66 +502,66 @@ def compact_bash_result(text):
     return text
 
 
-def prepare_entry_for_model(entry, off):
-    text = deletion_text(entry)
+def prepare_entry_for_model(group, off):
+    text = deletion_text(group)
     if text is not None:
         return [make_text_message(text, "developer")]
     for field in ("command", "output"):
-        if entry["id"] not in off[field]:
+        if group["id"] not in off[field]:
             continue
-        for path, data in switchable_fields(entry, field):
+        for path, data in switchable_fields(group, field):
             if data:
                 masked = compact_json({**data, field: "[OFF]"})
-                entry = replace_text_at_path(entry, path[:-1], masked)
+                group = replace_text_at_path(group, path[:-1], masked)
             else:
-                entry = replace_text_at_path(entry, path, "[Output off]")
-    items = without_cache_markers(entry["items"])
-    if entry.get("error") and not any(entry["error"] in visible_text(item) for item in items):
-        items.append(make_text_message("Recorded error:\n" + entry["error"]))
-    notice = manual_edit_notice(entry)
+                group = replace_text_at_path(group, path, "[Output off]")
+    items = without_cache_markers(group["items"])
+    if group.get("error") and not any(group["error"] in visible_text(item) for item in items):
+        items.append(make_text_message("Recorded error:\n" + group["error"]))
+    if group.get("kind") == MODEL_ENTRY and group.get("received_at"):
+        stamp = compact_timestamp(group["received_at"])
+        items.append(make_text_message(f"Knight received model output:{stamp}", "developer"))
+    notice = manual_edit_notice(group)
     if notice:
         items.insert(0, make_text_message(notice, "developer"))
     return items
 
 
 def prepare_history_by_entry(state, *, audio=False):
-    entries = state['entries']
+    groups = state['groups']
     settings = state['settings']
     off = off_by_field(state)
     show_markers = settings.get('input_markers', True)
-    markers = make_off_markers(entries, off['entry']) if show_markers else {}
+    markers = make_off_markers(groups, off['entry']) if show_markers else {}
     viewed_images = set(state.get('viewed_images', []))
     reasoning_context = settings.get('reasoning_context', 'current_turn')
     before_latest_user_message = False
     history = []
-    for entry in reversed(entries):
+    for group in reversed(groups):
         # A human message can arrive before Knight sends a new image for the first time.
         if not before_latest_user_message:
-            viewed_images.difference_update(entry.get("new_image_call_ids", ()))
-        if entry['id'] in off['entry']:
-            marker = markers.get(entry['id'])
+            viewed_images.difference_update(group.get("new_image_call_ids", ()))
+        if group['id'] in off['entry']:
+            marker = markers.get(group['id'])
             history.append([marker] if marker else [])
             continue
-        if not show_markers and marker_rows(entry):
+        if not show_markers and marker_rows(group):
             history.append([])
             continue
-        items = prepare_entry_for_model(entry, off)
+        items = prepare_entry_for_model(group, off)
         for i in range(len(items) - 1, -1, -1):
             item = items[i]
             if item.get("role") == "user":
-                if (audio and not before_latest_user_message and entry.get("voice_file")
+                if (audio and not before_latest_user_message and group.get("voice_file")
                         and settings['model'] == VOICE_MODEL):
-                    path = voice_path(entry['voice_file'])
+                    path = voice_path(group['voice_file'])
                     if path.is_symlink() or not path.is_file():
-                        raise ValueError(f"Recording missing for entry {entry['id']}. Remove audio or switch it OFF.")
+                        raise ValueError(f"Recording missing for entry {group['id']}. Remove audio or switch it OFF.")
                     item["content"].append(audio_part(*read_voice(path)))
                 before_latest_user_message = True
-                if entry['kind'] not in (MODEL_ENTRY, NO_RESPONSE):
-                    parts = item.get('content')
-                    if isinstance(parts, str):
-                        item['content'] = compact_user_text(entry, parts)
-                    elif parts and isinstance(parts[0].get('text'), str):
-                        parts[0]['text'] = compact_user_text(entry, parts[0]['text'])
+                parts = item.get("content")
+                if isinstance(parts, list) and parts and isinstance(parts[0].get("text"), str):
+                    parts[0]["text"] = compact_user_text(group.get("kind", ""), parts[0]["text"])
             elif before_latest_user_message and reasoning_context == "current_turn" and item.get("type") == "reasoning":
                 del items[i]
             if item.get("type") != "function_call_output":
@@ -577,14 +575,7 @@ def prepare_history_by_entry(state, *, audio=False):
                         part["text"] = compact_bash_result(part["text"])
                     elif before_latest_user_message and part.get("type") == "input_image" and item.get("call_id") in viewed_images:
                         item["output"][index] = {"type": "input_text",
-                            "text": f"[Image already viewed; stored in entry {entry['id']}]."}
-        # Label the response AFTER its original items. Inserting text before them breaks reasoning carryover.
-        if (items or entry.get('received_at')) and entry['kind'] in (MODEL_ENTRY, NO_RESPONSE):
-            receipt = entry_heading(entry)
-            if entry.get('received_at'):
-                label = "Received" if entry['kind'] == MODEL_ENTRY else "OpenAI error received"
-                receipt += f"|{label}:" + compact_timestamp(entry['received_at'])
-            items.append(make_text_message(receipt, 'developer'))
+                            "text": f"[Image already viewed; saved in group {group['id']}]."}
         history.append(items)
     history.reverse()
     if settings['cache_mode'] == 'explicit':
@@ -593,7 +584,7 @@ def prepare_history_by_entry(state, *, audio=False):
     return history
 
 
-def message_parts(entry, item):
+def message_parts(group, item):
     """Yield text, its path in the item, and the Wire record if present."""
     content = item.get("content", [])
     if isinstance(content, str):
@@ -609,7 +600,7 @@ def message_parts(entry, item):
             if isinstance(text, str):
                 parts.append((text, ("content", index, key)))
     for text, path in parts:
-        if text and entry.get("kind") == "peer" and item.get("role") == "user":
+        if text and group.get("kind") == "peer" and item.get("role") == "user":
             try:
                 records, opening, _ = parse_editable_json(text)
             except (ValueError, TypeError):
@@ -641,9 +632,9 @@ def read_command_or_output(item):
     return str(value), None, {}
 
 
-def command_and_output_bytes(entry, switchable_only=False):
+def command_and_output_bytes(group, switchable_only=False):
     fields = {}
-    for item in entry['items']:
+    for item in group['items']:
         kind = item.get('type')
         if kind not in ('function_call', 'function_call_output'):
             continue
@@ -654,22 +645,22 @@ def command_and_output_bytes(entry, switchable_only=False):
     return fields
 
 
-def count_entry_bytes(entry, off):
+def count_entry_bytes(group, off):
     """Count UTF-8 text bytes with field switches applied, even for OFF entries."""
-    fields = command_and_output_bytes(entry)
-    total = len((deletion_text(entry) or '').encode('utf-8'))
-    error = entry.get('error') or ''
-    for item in entry['items']:
+    fields = command_and_output_bytes(group)
+    total = len((deletion_text(group) or '').encode('utf-8'))
+    error = group.get('error') or ''
+    for item in group['items']:
         if item.get('type') != 'message':
             continue
-        for text, _, _ in message_parts(entry, item):
+        for text, _, _ in message_parts(group, item):
             if text is not None:
                 total += len(text.encode('utf-8'))
                 if error and error in text:
                     error = ''
     total += len(error.encode("utf-8"))
-    command_off = entry["id"] in off["command"]
-    output_off = entry["id"] in off["output"]
+    command_off = group["id"] in off["command"]
+    output_off = group["id"] in off["output"]
     if not command_off:
         total += fields.get("Command", 0)
     if not output_off:
@@ -677,9 +668,9 @@ def count_entry_bytes(entry, off):
     return dict(content_bytes=total, field_bytes=fields, command_off=command_off, output_off=output_off)
 
 
-def entry_preview(entry, off, limit=110):
-    items = prepare_entry_for_model(entry, off)
-    if entry.get("kind") in (MODEL_ENTRY, NO_RESPONSE):
+def group_preview(group, off, limit=110):
+    items = prepare_entry_for_model(group, off)
+    if group.get("kind") == MODEL_ENTRY:
         for item in items:
             if item.get("type") == "message" and item.get("role") == "assistant":
                 text = " ".join(visible_text(item).split())
@@ -689,21 +680,21 @@ def entry_preview(entry, off, limit=110):
             if item.get("type") == "function_call":
                 command = read_command_or_output(item)[0]
                 return ("$ " + " ".join(command.split()))[:limit]
-        if entry.get("error"):
-            return ("error: " + str(entry["error"]))[:limit]
+        if group.get("error"):
+            return ("error: " + str(group["error"]))[:limit]
         return "[no visible assistant text]"
     text = " ".join(visible_text(item) for item in items)
-    if entry.get("kind") == "human" and text.startswith("[Human message "):
+    if group.get("kind") == "human" and text.startswith("[Human message "):
         text = text.partition("\n")[2] or text
     return " ".join(text.split())[:limit]
 
 
-def entry_flags(entry):
+def group_flags(group):
     flags = []
-    items = entry.get("items", [])
+    items = group.get("items", [])
     if any(item.get("type") == "function_call" for item in items):
         flags.append("TOOL")
-    if entry.get("raw_output") is not None:
+    if group.get("raw_output") is not None:
         flags.append("RAW")
     for item in items:
         if item.get("type") != "function_call_output":
@@ -721,9 +712,9 @@ def entry_flags(entry):
             flags.append("TIME")
         if outcome.get("interrupted") is True:
             flags.append("INT")
-    if entry.get("partial_output") is not None:
+    if group.get("partial_output") is not None:
         flags.append("PART")
-    if entry.get("error"):
+    if group.get("error"):
         flags.append("ERR")
     return list(dict.fromkeys(flags))
 
@@ -731,13 +722,13 @@ def entry_flags(entry):
 def measure_entries(state, view, *, same_text=None):
     off = off_by_field(state)
     sizes = {}
-    for entry, items in zip(state["entries"], view):
-        n = entry["id"]
+    for group, items in zip(state["groups"], view):
+        n = group["id"]
         old = same_text.get(n) if same_text else None
         if old and old['command_off'] == (n in off['command']) and old['output_off'] == (n in off['output']):
             row = old.copy()
         else:
-            row = count_entry_bytes(entry, off)
+            row = count_entry_bytes(group, off)
         row["label"] = state["attributes"]["labels"].get(str(n), "")
         row["context_active"] = n not in off["entry"]
         reasoning = [item for item in items if item.get("type") == "reasoning"]
@@ -746,23 +737,15 @@ def measure_entries(state, view, *, same_text=None):
     return sizes
 
 
-def entry_type(entry):
-    kind = entry['kind']
+def entry_type(group):
+    kind = group['kind']
     if kind == MODEL_ENTRY:
-        return 'Partial response from model' if entry.get('partial_output') else 'Response from model'
-    names = {NO_RESPONSE: 'No response recorded', 'human': 'Human', 'human-file': 'Human file',
-             'peer': 'Wire', 'reference': 'Document', 'notice': 'Knight notice',
-             'gap': 'Deletion marker', 'deletion': 'Deletion marker'}
+        if group.get('status') == 'completed':
+            return 'model response'
+        return 'partial response' if group.get('partial_output') else 'no reply logged'
+    names = {'human': 'human message', 'human-file': 'human file', 'peer': 'wire',
+             'reference': 'document', 'gap': 'deletion marker', 'deletion': 'deletion marker'}
     return names.get(kind, kind)
-
-
-def entry_heading(entry):
-    heading = f"Entry {entry['id']}|{entry_type(entry)}"
-    number = entry.get('model_input_number')
-    if number:
-        relation = 'for' if entry['kind'] == NO_RESPONSE else 'to'
-        heading += f" {relation} input #{number}"
-    return heading
 
 
 def display_flags(flags):
@@ -773,25 +756,25 @@ def context_rows(state):
     off = off_by_field(state)
     sizes = measure_entries(state, prepare_history_by_entry(state))
     rows = []
-    for entry in state["entries"]:
-        flags = entry_flags(entry)
-        if not sizes[entry["id"]]["context_active"]:
+    for group in state["groups"]:
+        flags = group_flags(group)
+        if not sizes[group["id"]]["context_active"]:
             flags.insert(0, "CTX:OFF")
         rows.append({
-            "id": entry["id"],
-            "kind": entry["kind"],
-            "time": entry.get("time"),
-            "model_input_number": entry.get("model_input_number"),
-            **sizes[entry["id"]],
-            "record_bytes": len(payload_bytes(entry)),
-            "raw_output_bytes": len(entry.get("raw_output", "").encode("utf-8")),
+            "id": group["id"],
+            "kind": group["kind"],
+            "time": group.get("time"),
+            "call": group.get("call"),
+            **sizes[group["id"]],
+            "record_bytes": len(payload_bytes(group)),
+            "raw_output_bytes": len(group.get("raw_output", "").encode("utf-8")),
             "flags": flags,
-            "preview": entry_preview(entry, off),
+            "preview": group_preview(group, off),
         })
     return rows
 
 
-def compact_entry_ids(ids, separator=", "):
+def compact_group_ids(ids, separator=", "):
     """Combine consecutive IDs without sorting them."""
     runs = []
     for number in ids:
@@ -802,9 +785,9 @@ def compact_entry_ids(ids, separator=", "):
     return separator.join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
-def marker_rows(entry):
-    key = 'gap_rows' if entry.get('kind') == 'gap' else 'deletion_rows'
-    rows = entry.get(key)
+def marker_rows(group):
+    key = 'gap_rows' if group.get('kind') == 'gap' else 'deletion_rows'
+    rows = group.get(key)
     if not isinstance(rows, list) or not rows:
         return None
     for row in rows:
@@ -816,14 +799,14 @@ def marker_rows(entry):
     return rows
 
 
-def deletion_text(entry):
-    rows = marker_rows(entry)
+def deletion_text(group):
+    rows = marker_rows(group)
     if rows is None:
         return None
     ids = sorted({n for row in rows for n in row["ids"]})
-    word = "entry" if len(ids) == 1 else "entries"
-    label = f"Deleted {word}:{compact_entry_ids(ids, ',')}"
-    if entry.get("kind") != "gap":
+    word = "group" if len(ids) == 1 else "groups"
+    label = f"Deleted {word}:{compact_group_ids(ids, ',')}"
+    if group.get("kind") != "gap":
         return label
     detail = [label]
     starts = [parse_timestamp(row.get("activity_start")) for row in rows]
@@ -832,11 +815,11 @@ def deletion_text(entry):
         start, end = min(starts).date().isoformat(), max(ends).date().isoformat()
         dates = start if start == end else f"{start}..{end}"
         detail.append("created:" + dates)
-    if all(isinstance(row.get("model_input_numbers"), list) and
-           all(type(n) is int and n > 0 for n in row["model_input_numbers"]) for row in rows):
-        model_input_numbers = sorted({n for row in rows for n in row["model_input_numbers"]})
-        if model_input_numbers:
-            detail.append("inputs to model:" + compact_entry_ids(model_input_numbers, ","))
+    if all(isinstance(row.get("calls"), list) and
+           all(type(n) is int and n > 0 for n in row["calls"]) for row in rows):
+        calls = sorted({n for row in rows for n in row["calls"]})
+        if calls:
+            detail.append("model inputs:" + compact_group_ids(calls, ","))
     return " ".join(detail)
 
 
@@ -869,18 +852,18 @@ def replace_text_at_path(value, path, text):
     return result
 
 
-def switchable_fields(entry, field):
+def switchable_fields(group, field):
     """Yield the field path and its JSON object, or {} for plain-text output."""
     kind = {"command": "function_call", "output": "function_call_output"}[field]
-    for index, item in enumerate(entry["items"]):
+    for index, item in enumerate(group["items"]):
         if item.get("type") == kind:
             _, path, data = read_command_or_output(item)
             if path:
                 yield ("items", index, *path), data
 
 
-def manual_edit_notice(entry):
-    edits = entry.get("human_edits", [])
+def manual_edit_notice(group):
+    edits = group.get("human_edits", [])
     parts = [f"{row['label']} @ {row['at']}" for row in edits
              if isinstance(row, dict) and isinstance(row.get('label'), str)
              and isinstance(row.get('at'), str)]
@@ -888,23 +871,23 @@ def manual_edit_notice(entry):
 
 
 def context_shape_rows(state, width=64):
-    """Wrap the shape without splitting a entry marker across lines."""
+    """Wrap the shape without splitting a group marker across lines."""
     if not isinstance(width, int) or width < 1:
         raise ValueError("Shape width must be a positive integer")
     width = min(width, 64)
     off = set(state['attributes']['off']['entry'])
     rows, row, used = [], [], 0
-    for entry in state.get('entries', []):
-        removed = marker_rows(entry)
-        if removed is not None or entry.get('kind') in {'gap', 'deletion'}:
+    for group in state.get('groups', []):
+        removed = marker_rows(group)
+        if removed is not None or group.get('kind') in {'gap', 'deletion'}:
             count = len({n for record in removed for n in record['ids']}) if removed else None
             token = '[' + ('.' * len(str(count)) if count else '?') + ']'
         else:
-            active = entry['id'] not in off
+            active = group['id'] not in off
             token = '|' if active else '-'
         if row and used + len(token) > width:
             rows.append(row); row, used = [], 0
-        row.append((entry['id'], token)); used += len(token)
+        row.append((group['id'], token)); used += len(token)
     if row:
         rows.append(row)
     return rows
@@ -920,21 +903,26 @@ def hud_time(stamp, prepared=None):
 
 
 def describe_log_for_model(state, stamp=None):
-    number = state['last_model_input_number'] + 1
+    call = state['calls'] + 1
     previous = state.get('previous_context', {})
     prepared = parse_timestamp(stamp or now())
     if prepared:
         stamp = prepared.isoformat(timespec="seconds")
-    lines = [f"Input to model #{number}|Prepared:{stamp}"]
+    show_stats = state['settings']['input_switch_stats']
+    if show_stats:
+        lines = [f"This input:#{call}|Prepared:{stamp}"]
+    else:
+        lines = [f"Knight prepared this input at {stamp}."]
     if previous.get('sent_at'):
         lines.append(f"Knight last sent input to the model at {hud_time(previous['sent_at'])}.")
-    if not state['settings']['input_switch_stats']:
+    if not show_stats:
         return "\n".join(lines)
 
     selection = entry_ids_and_switches(state)
     off = set(selection['off'])
     lines += [
         f"Log created:{hud_time(state.get('created_at'))}",
+        "#=model input number|ID=log entry or marker number",
         f"Whole entries ON:{len(set(selection['entries']) - off)}/{len(selection['entries'])}|"
         f"Deletion markers ON:{len(set(selection['markers']) - off)}/{len(selection['markers'])}",
         "One operation switches one or more whole entries or markers.",
@@ -944,7 +932,7 @@ def describe_log_for_model(state, stamp=None):
     if previous:
         difference = compare_entry_ids_and_switches(previous, selection)
         lines += [
-            f"Inputs to model:#{previous['model_input_number']}→#{number}",
+            f"#{previous['call']}→#{call}",
             f"Entries added:{difference['new']}|deleted:{difference['deleted']}",
             f"Comparing the same entries and markers:ON→OFF:{len(difference['off'])}|OFF→ON:{len(difference['on'])}",
         ]
@@ -969,7 +957,7 @@ def context_shape(state, width=64):
 
 def shape_display(rows):
     lines = [
-        "Oldest first, across then down. Each row starts with first entry ID..last entry ID.",
+        "Oldest first, across then down. Each row starts with first ID..last ID.",
         "| ON - OFF [.] 1–9 deleted IDs [..] 10–99 [...] 100–999 … [?] unknown count",
     ]
     width = len(str(rows[-1][-1][0])) if rows else 0
@@ -1021,32 +1009,6 @@ def append_context_edges(path, target, sources):
             raise
 
 
-def upgrade_entry_names(state):
-    """Rename format 3 keys on opening the log, never inside messages or API items."""
-    def rename(record, old, new):
-        if old in record:
-            if new in record:
-                raise ValueError(f"Conflicting {old} and {new} in log")
-            record[new] = record.pop(old)
-
-    rename(state, 'groups', 'entries')
-    rename(state, 'next_group_id', 'next_entry_id')
-    rename(state, 'calls', 'last_model_input_number')
-    rename(state.get('previous_context', {}), 'call', 'model_input_number')
-    if state.get('pending'):
-        rename(state['pending'], 'group', 'entry_id')
-    for entry in state['entries']:
-        if entry['kind'] == 'request':
-            answered = entry.get('status') == 'completed' or entry.get('partial_output')
-            entry['kind'] = MODEL_ENTRY if answered else NO_RESPONSE
-        rename(entry, 'call', 'model_input_number')
-        rename(entry, 'input_counted', 'input_tokens_counted')
-        for row in marker_rows(entry) or ():
-            rename(row, 'calls', 'model_input_numbers')
-            rename(row, 'call', 'last_model_input_number')
-    state['format'] = 4
-
-
 class Session:
     def __init__(self, directory):
         self.state_lock = threading.RLock()
@@ -1061,10 +1023,8 @@ class Session:
         self.state_path = self.path / "session.json"
         if self.state_path.exists():
             self.state = json.loads(self.state_path.read_text(encoding="utf-8"))
-            if self.state.get("format") == 3:
-                upgrade_entry_names(self.state)
-            if self.state.get("format") != 4:
-                raise ValueError("Expected log format 3 or 4. For formats 1–2, close Knight and run tools/convert_selection.py --write on this session.json.")
+            if self.state.get("format") != 3:
+                raise ValueError("Expected log format 3. Close Knight and run tools/convert_selection.py --write on this session.json.")
             attributes = self.state.get("attributes")
             if not isinstance(attributes, dict) or not isinstance(attributes.get("labels"), dict):
                 raise ValueError("Missing entry attributes; no data changed")
@@ -1076,15 +1036,15 @@ class Session:
             self.state["settings"] = dict(DEFAULTS, **settings)
         else:
             self.state = {
-                "format": 4, "id": uuid4().hex[:8], "created_at": now(),
+                "format": 3, "id": uuid4().hex[:8], "created_at": now(),
                 "cwd": str(Path.home()), "settings": dict(DEFAULTS),
                 "attributes": {"off": {"entry": [], "command": [], "output": []}, "labels": {}},
-                "entries": [], "last_model_input_number": 0, "pending": None,
+                "groups": [], "calls": 0, "pending": None,
                 "cache_key": "knight-" + uuid4().hex,
             }
         validate_settings(self.config)
-        entries = self.state["entries"]
-        self.state.setdefault("next_entry_id", max((g["id"] for g in entries), default=0) + 1)
+        groups = self.state["groups"]
+        self.state.setdefault("next_group_id", max((g["id"] for g in groups), default=0) + 1)
         self.state.setdefault("wire_outgoing_since", time.time())
         self.recover_pending()
         self.save()
@@ -1105,26 +1065,26 @@ class Session:
         """Reserve an ID without saving a row. The caller must hold state_lock."""
         if state is None:
             state = self.state
-        number = state["next_entry_id"]
-        state["next_entry_id"] += 1
+        number = state["next_group_id"]
+        state["next_group_id"] += 1
         return {"id": number, "time": now(), "kind": kind, "note": note, "items": items}
 
     @with_state_lock
     def append_entry(self, kind, items, note="", *, error=None):
         state = dict(self.state)
-        entry = self.reserve_entry(kind, items, note, state=state)
+        group = self.reserve_entry(kind, items, note, state=state)
         if error is not None:
-            entry["error"] = error
-        state["entries"] = [*self.state["entries"], entry]
+            group["error"] = error
+        state["groups"] = [*self.state["groups"], group]
         self.save(state)
-        return entry
+        return group
 
     @with_state_lock
     def history_for_model(self):
         history = prepare_history_by_entry(self.state, audio=True)
         off = off_by_field(self.state)
-        self.input_entries = {
-            g["id"]: entry_eco(g, off) for g, items in zip(self.state["entries"], history)
+        self.input_groups = {
+            g["id"]: entry_eco(g, off) for g, items in zip(self.state["groups"], history)
             if items and g["id"] not in off["entry"]
         }
         return [item for items in history for item in items]
@@ -1135,22 +1095,22 @@ class Session:
         pending = self.state.get("pending")
         if not pending:
             return
-        entry = next(g for g in self.state["entries"] if g["id"] == pending["entry_id"])
+        group = next(g for g in self.state["groups"] if g["id"] == pending["group"])
         if pending["stage"] == "api":
-            entry["items"].append(make_text_message(
+            group["items"].append(make_text_message(
                 "[Knight stopped waiting for OpenAI; result unknown. "
                 "No returned command was executed by this wrapper.]"))
         else:
-            outputs = {i.get("call_id") for i in entry["items"]
+            outputs = {i.get("call_id") for i in group["items"]
                        if i.get("type") == "function_call_output"}
-            for item in list(entry["items"]):
+            for item in list(group["items"]):
                 if item.get("type") == "function_call" and item["call_id"] not in outputs:
-                    entry["items"].append({
+                    group["items"].append({
                         "type": "function_call_output", "call_id": item["call_id"],
                         "output": "UNKNOWN: interrupted before outcome was saved. Inspect current state; do not replay blindly.",
                     })
         message = "Knight recorded the interruption without repeating any command."
-        entry["items"].append(make_text_message(message))
+        group["items"].append(make_text_message(message))
         self.state["pending"] = None
         self.save()
         print(message)
@@ -1236,9 +1196,9 @@ class Knight:
         print(terminal_style("94") + self.token_status + terminal_style("0"), flush=True)
         return total
 
-    def run_bash(self, script, entry):
+    def run_bash(self, script, group):
         s, c = self.session, self.session.config
-        print(terminal_style("38;2;180;190;240") + f"\n[Entry {entry['id']}|Bash command]\n$ " + script + terminal_style("0"), flush=True)
+        print(terminal_style("38;2;180;190;240") + "\n$ " + script + terminal_style("0"), flush=True)
         started = time.monotonic()
         with TemporaryDirectory() as temp:
             cwd_file = Path(temp) / "cwd"
@@ -1277,27 +1237,27 @@ class Knight:
                             s.save()
         projected = re.sub(
             rb"data:image/[A-Za-z0-9.+-]+;base64,[A-Za-z0-9+/]+={0,2}",
-            b"[inline image omitted; original in this entry's raw_output]", raw)
+            b"[inline image omitted; original in this group's raw_output]", raw)
         limit = c["observation_bytes"]
         clipped = len(projected) > limit
         if clipped or projected != raw:
             with s.state_lock:
-                entry["raw_output"] = raw.decode("utf-8", errors="replace")
+                group["raw_output"] = raw.decode("utf-8", errors="replace")
         if clipped:
             head = limit // 2
             tail = limit - head
             text = projected[:head].decode("utf-8", errors="ignore")
-            text += f"\n[Middle omitted. Full text: {s.state_path}, entry {entry['id']}, raw_output.]\n"
+            text += f"\n[Middle omitted. Full text: {s.state_path}, group {group['id']}, raw_output.]\n"
             text += projected[-tail:].decode("utf-8", errors="ignore")
         else:
             text = projected.decode("utf-8", errors="replace")
         result = {"recorded_at": now(), "exit": code, "timed_out": timed_out, "interrupted": interrupted,
                   "seconds": time.monotonic() - started, "output": text}
         print(terminal_style("38;2;150;170;190") + text + terminal_style("0"), end="" if text.endswith("\n") else "\n")
-        print(terminal_style("94") + f"[Entry {entry['id']}|Bash result: exit {code}; {result['seconds']:.3f}s]" + terminal_style("0"), flush=True)
+        print(terminal_style("94") + f"[exit {code}; {result['seconds']:.3f}s]" + terminal_style("0"), flush=True)
         return result
 
-    def record_git(self, event, entry=None, push=False, required=False, force=False, *, already_saved=False):
+    def record_git(self, event, group=None, push=False, required=False, force=False, *, already_saved=False):
         """Commit session.json and context_edges.tsv. A failed push leaves the local commit intact."""
         s = self.session
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
@@ -1346,17 +1306,17 @@ class Knight:
                     branch = git(root, "symbolic-ref", "--quiet", "HEAD")
                     expected = {p: git(root, "hash-object", "--no-filters", "--", p) for p in paths}
                     previous = {p: git(root, "rev-parse", "--verify", "HEAD:" + p, missing_ok=True) for p in paths}
-                    detail = f"{event} | last input to model #{s.state['last_model_input_number']}"
-                    if entry is not None:
-                        flags = ",".join(display_flags(entry_flags(entry))) or "text"
-                        detail = (f"{event} | {entry_heading(entry)}"
-                                  f" | api={entry.get('status', 'unreturned')} {flags}")
+                    detail = f"{event} | after-call {s.state['calls']}"
+                    if group is not None:
+                        flags = ",".join(display_flags(group_flags(group))) or "text"
+                        detail = (f"{event} input #{group.get('call', '?')} entry {group['id']}"
+                                  f" | api={group.get('status', 'unreturned')} {flags}")
                     subject = f"{s.path.name} {s.state['id']} | {detail}"
-                    body = (f"Log: {relative}\nAgent-ID: {s.state['id']}\n"
-                            f"Event: {event}\nLast input to model: {s.state['last_model_input_number']}\n"
+                    body = (f"Session: {relative}\nSession-ID: {s.state['id']}\n"
+                            f"Event: {event}\nCall counter: {s.state['calls']}\n"
                             f"Model: {s.config['model']}\nEffort: {s.config['effort']}\n")
-                    if entry is not None:
-                        body += f"Entry: {entry['id']}\n"
+                    if group is not None:
+                        body += f"Group: {group['id']}\n"
                     if expected != previous or force:
                         git(root, "add", "-f", "--", *paths)
                         git(root, "commit", "--only", "--allow-empty", "--cleanup=verbatim",
@@ -1391,7 +1351,7 @@ class Knight:
             state = "PUSH NOT CONFIRMED; local commit retained" if local_ok else "RECORDING NOT CONFIRMED"
             print(terminal_style("1;38;2;255;112;112") + f"{stage} {state}\n{reason}" + terminal_style("0"), flush=True)
             if required and not local_ok:
-                raise ValueError("Edit cancelled: Git checkpoint failed; entries unchanged.") from None
+                raise ValueError("Edit cancelled: Git checkpoint failed; groups unchanged.") from None
             if isinstance(error, KeyboardInterrupt):
                 raise
             return False
@@ -1406,14 +1366,14 @@ class Knight:
             raise ValueError("Invalid recording")
         state = dict(s.state)
         item = make_text_message(f"[Human message {now()}]\n[Voice]")
-        entry = s.reserve_entry('human', [item], '', state=state)
-        state['entries'] = [*state['entries'], entry]
+        group = s.reserve_entry('human', [item], '', state=state)
+        state['groups'] = [*state['groups'], group]
         if preview:
             item['content'].append(audio_part(suffix, data))
             return state
         path = voice_path(uuid4().hex + suffix)
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        entry['voice_file'] = path.name
+        group['voice_file'] = path.name
         clip = path.open('xb')
         try:
             with clip:
@@ -1423,20 +1383,20 @@ class Knight:
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        print(f"[Entry {entry['id']}|Voice · {len(data):,} bytes]", flush=True)
+        print(f"[Voice · group {group['id']} · {len(data):,} bytes]", flush=True)
 
     @with_state_lock
-    def remove_voice(self, entry_id, *, expected=None, expected_attributes=None):
-        entry = self._edit_targets([entry_id], expected, expected_attributes)[entry_id]
-        if not entry.get('voice_file'):
+    def remove_voice(self, group_id, *, expected=None, expected_attributes=None):
+        group = self._edit_targets([group_id], expected, expected_attributes)[group_id]
+        if not group.get('voice_file'):
             raise ValueError('No recording in this entry')
-        replacement = entry.copy()
+        replacement = group.copy()
         path = voice_path(replacement.pop('voice_file'))
         state = self.session.state
-        entries = [replacement if g is entry else g for g in state['entries']]
-        self.session.save(dict(state, entries=entries))
+        groups = [replacement if g is group else g for g in state['groups']]
+        self.session.save(dict(state, groups=groups))
         path.unlink(missing_ok=True)
-        if self.record_git(f'remove audio {entry_id}', already_saved=True) is False:
+        if self.record_git(f'remove audio {group_id}', already_saved=True) is False:
             raise ValueError('Audio removed; Git recording is still due')
         return True
 
@@ -1444,7 +1404,7 @@ class Knight:
         if voice is not None:
             self._append_voice(voice)
         body = self.body(mode, remaining)
-        return body, tuple(self.session.input_entries.items()), entry_ids_and_switches(self.session.state)
+        return body, tuple(self.session.input_groups.items()), entry_ids_and_switches(self.session.state)
 
     def reply(self, *, voice=None):
         """Ask for text. Optional voice is a recording path, e.g. agent.reply(voice='note.wav')."""
@@ -1455,48 +1415,48 @@ class Knight:
             raise ValueError("Use TEXT or PULSE")
         session = self.session
         self.busy, self.pause = True, False
-        entry = None
+        group = None
         saved = False
         try:
             with session.state_lock:
                 settings = dict(session.config)
-                body, input_entries, selection = self.prepare_input_and_entry_ids(mode, remaining, voice)
+                body, input_groups, selection = self.prepare_input_and_entry_ids(mode, remaining, voice)
                 image_calls = {item["call_id"] for item in body["input"]
                                if item.get("type") == "function_call_output"
                                and isinstance(item.get("output"), list)
                                and any(part.get("type") == "input_image" for part in item["output"])}
                 # Messages arriving during token counting belong after this response.
-                response_position = len(session.state["entries"])
-                reserved_entry = session.reserve_entry(NO_RESPONSE, [], mode)
+                response_position = len(session.state["groups"])
+                reserved_group = session.reserve_entry(MODEL_ENTRY, [], mode)
             try:
                 counted = self.check_input_limits(body)
                 if counted is None or self.pause:
                     return False
                 with session.state_lock:
-                    session.state["entries"].insert(response_position, reserved_entry)
-                    entry = reserved_entry
-                    session.state["last_model_input_number"] += 1
-                    number = session.state["last_model_input_number"]
-                    entry.update(model_input_number=number, mode=mode, model=settings["model"],
-                                 effort=settings["effort"], input_tokens_counted=counted,
+                    session.state["groups"].insert(response_position, reserved_group)
+                    group = reserved_group
+                    session.state["calls"] += 1
+                    number = session.state["calls"]
+                    group.update(call=number, mode=mode, model=settings["model"],
+                                 effort=settings["effort"], input_counted=counted,
                                  requested_service_tier=body["service_tier"])
-                    session.state["pending"] = {"stage": "api", "entry_id": entry["id"]}
+                    session.state["pending"] = {"stage": "api", "group": group["id"]}
                     session.save()
             finally:
-                if entry is None:
+                if group is None:
                     with session.state_lock:
                         # A later message may already have a saved ID. Never renumber it.
-                        if session.state["next_entry_id"] == reserved_entry["id"] + 1:
-                            session.state["next_entry_id"] = reserved_entry["id"]
+                        if session.state["next_group_id"] == reserved_group["id"] + 1:
+                            session.state["next_group_id"] = reserved_group["id"]
             label = f"Pulse {self._pulse_position(remaining)}" if mode == "PULSE" else "text"
-            print(terminal_style("94") + f"\n[{session.state['id']} · Input to model #{number} prepared; entry {entry['id']} reserved; {label}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
+            print(terminal_style("94") + f"\n[{session.state['id']} input #{number}; {label}; {settings['model']}; {settings['effort']}]" + terminal_style("0"), flush=True)
             started = time.monotonic()
             with session.state_lock:
                 previous = session.state
-                session.state = dict(previous, previous_context=dict(selection, model_input_number=number))
+                session.state = dict(previous, previous_context=dict(selection, call=number))
                 try:
                     session.save()
-                    append_context_edges(session.path / "context_edges.tsv", entry["id"], input_entries)
+                    append_context_edges(session.path / "context_edges.tsv", group["id"], input_groups)
                 except BaseException:
                     session.state = previous
                     raise
@@ -1505,41 +1465,38 @@ class Knight:
                 received_at = now()
                 session.state["previous_context"]["sent_at"] = self.api.sent_at
                 elapsed = time.monotonic() - started
-                entry.update(response_id=response.get("id"), status=response.get("status"),
+                group.update(response_id=response.get("id"), status=response.get("status"),
                              usage=response.get("usage"), api_seconds=elapsed, service_tier=response.get("service_tier"))
                 if "input_transformations" in response:
-                    entry["input_transformations"] = response["input_transformations"]
+                    group["input_transformations"] = response["input_transformations"]
                 output = response.get("output", [])
                 complete = response.get("status") == "completed"
                 commands = [i for i in output if i.get("type") == "function_call"] if complete else []
                 tier_receipt = (f"tier selected={body['service_tier']} "
                                 f"served={response.get('service_tier') or '?'}")
-                entry["received_at"] = received_at
-                if complete or output:
-                    entry["kind"] = MODEL_ENTRY
+                group["received_at"] = received_at
                 if complete:
-                    entry["items"].extend(output)
+                    group["items"].extend(output)
                     if image_calls:
                         seen = set(session.state.get("viewed_images", []))
                         new = image_calls - seen
                         if new:
-                            entry["new_image_call_ids"] = sorted(new)
+                            group["new_image_call_ids"] = sorted(new)
                             session.state["viewed_images"] = sorted(seen | new)
                 else:
-                    entry["partial_output"] = without_reasoning(output)
+                    group["partial_output"] = without_reasoning(output)
                     message = "[OpenAI returned incomplete output or an error. Knight ran no command.]\n"
                     message += json.dumps({key: response.get(key) for key in ("status", "error", "incomplete_details")}, ensure_ascii=False)
-                    entry["items"].append(make_text_message(message))
+                    group["items"].append(make_text_message(message))
                     print(message, flush=True)
-                session.state["pending"] = {"stage": "response", "entry_id": entry["id"]}
+                session.state["pending"] = {"stage": "response", "group": group["id"]}
                 session.save()
             text = "\n".join(visible_text(item) for item in output if item.get("type") == "message")
             if voice is not None and not text.lstrip().startswith('[Transcript]'):
                 print("No [Transcript] heading in model text. Original audio kept locally.", flush=True)
             if text:
-                heading = entry_heading(entry)
-                self.last_reply = f"[{heading}]\n{text}"
-                separator = f"─ {heading} ".ljust(shutil.get_terminal_size().columns, "─")
+                self.last_reply = f"[Model response to input #{number}]\n{text}"
+                separator = "─ model response ".ljust(shutil.get_terminal_size().columns, "─")
                 print(terminal_style("90") + f"\n{separator}\n" + terminal_style("97") + text + terminal_style("0"), flush=True)
             usage = response.get("usage") or {}
             details = usage.get("input_tokens_details") or {}
@@ -1566,9 +1523,9 @@ class Knight:
                         keep_going = False
                     else:
                         with session.state_lock:
-                            session.state["pending"] = {"stage": "command", "entry_id": entry["id"]}
+                            session.state["pending"] = {"stage": "command", "group": group["id"]}
                             session.save()
-                        outcome = self.run_bash(script, entry)
+                        outcome = self.run_bash(script, group)
                         result = format_bash_result(outcome)
                         keep_going = not outcome["interrupted"] and not outcome["timed_out"]
                 else:
@@ -1576,7 +1533,7 @@ class Knight:
                     if self.pause:
                         result = "NOT EXECUTED: human paused the run."
                 with session.state_lock:
-                    entry["items"].append({"type": "function_call_output",
+                    group["items"].append({"type": "function_call_output",
                                            "call_id": command["call_id"], "output": result})
                     session.save()
             with session.state_lock:
@@ -1588,30 +1545,30 @@ class Knight:
         except (APIError, ValueError, OSError, EOFError, KeyboardInterrupt) as error:
             message = "Interrupted locally" if isinstance(error, KeyboardInterrupt) else str(error)
             text = f"{message}\nback in text; no automatic retry."
+            print("\n" + text)
             with session.state_lock:
                 item = make_text_message(text)
-                if entry is None:
-                    entry = session.append_entry("notice", [item], error=message)
+                if group is None:
+                    group = session.append_entry("notice", [item], error=message)
                 else:
-                    entry["error"] = message
-                    entry["items"].append(item)
+                    group["error"] = message
+                    group["items"].append(item)
                     session.recover_pending()
                     session.save()
                 saved = True
-            print(f"\n[{entry_heading(entry)}]\n{text}")
             return False
         finally:
             self.busy = self.pause = False
-            self.record_git(mode.lower(), entry=entry, push=mode == "TEXT", already_saved=saved)
+            self.record_git(mode.lower(), group=group, push=mode == "TEXT", already_saved=saved)
 
     @with_state_lock
     def save_message(self, text, kind="human"):
         if not text.strip():
             return
         content = f"[Human message {now()}]\n{text}" if kind.startswith("human") else text
-        entry = self.session.append_entry(kind, [make_text_message(content)])
+        group = self.session.append_entry(kind, [make_text_message(content)])
         colour = "38;2;230;196;120" if kind.startswith("human") else "38;2;110;195;180"
-        return terminal_style(colour) + f"\n[{entry_heading(entry)}]\n{text}" + terminal_style("0")
+        return terminal_style(colour) + f"\n[{kind} · group {group['id']}]\n{text}" + terminal_style("0")
 
     def record(self, text, kind="human"):
         display = self.save_message(text, kind)
@@ -1626,8 +1583,7 @@ class Knight:
         if human:
             self.record(text, "human-file")
         else:
-            entry = self.session.append_entry("reference", [make_text_message(f"[Reference loaded {now()}: {path}]\n{text}")], str(path))
-            print(f"[{entry_heading(entry)}]")
+            self.session.append_entry("reference", [make_text_message(f"[Reference loaded {now()}: {path}]\n{text}")], str(path))
         print(f"Added {len(text):,} characters to the log. Knight has not sent them to the model.")
 
     @with_state_lock
@@ -1637,58 +1593,58 @@ class Knight:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return
         print("ECO = Entry, Command, Output: 1 ON, 0 OFF, - absent. Sizes in bytes.")
-        columns = "{:<5} {:3} {:20} {:16} {:>14} {:>8} {:>7} {:>7} {:>9} {:>9} {:>8} {:12} {}"
-        print("  " + columns.format("Entry", "ECO", "Entry type", "Entry created", "Input to model", "text", "cmd", "out",
+        columns = "{:<4} {:3} {:16} {:16} {:>7} {:>8} {:>7} {:>7} {:>9} {:>9} {:>8} {:12} {}"
+        print("  " + columns.format("ID", "ECO", "Entry type", "Entry created", "Input #", "text", "cmd", "out",
                                     "reasoning", "record", "raw", "flags", "preview"))
         off = off_by_field(self.session.state)
-        for entry, row in zip(self.session.state["entries"], rows):
-            kind = entry_type(entry)
+        for group, row in zip(self.session.state["groups"], rows):
+            kind = entry_type(group)
             flags = display_flags(row["flags"])
             fields = row["field_bytes"]
-            eco = entry_eco(entry, off)
+            eco = entry_eco(group, off)
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
             label = f"[{row['label']}] " if row["label"] else ""
-            line = columns.format(row["id"], eco, kind, timestamp, row["model_input_number"] or "-",
+            line = columns.format(row["id"], eco, kind, timestamp, row["call"] or "-",
                                   row["content_bytes"], fields.get("Command", "-"), fields.get("Output", "-"),
                                   row["reasoning_bytes"], row["record_bytes"], row["raw_output_bytes"],
                                   ",".join(flags) or "-", label + row["preview"])
             print("[[" + line + "]]")
         print("text=UTF-8 if entry ON, excluding OFF fields; cmd/out=field sizes in the log. "
-              "reasoning=outgoing reasoning JSON; record=entry JSON in the log; raw=archived output. Bytes, not tokens.")
+              "reasoning=outgoing reasoning JSON; record=group JSON in the log; raw=archived output. Bytes, not tokens.")
 
     def _edit_targets(self, ids, expected=None, expected_attributes=None):
         s = self.session
         if self.busy or s.state.get('pending'):
             raise ValueError("Wait for Knight to finish this step")
         selected = set(ids)
-        entries = {g['id']: g for g in s.state['entries'] if g['id'] in selected}
-        if not entries or len(entries) != len(selected):
+        groups = {g['id']: g for g in s.state['groups'] if g['id'] in selected}
+        if not groups or len(groups) != len(selected):
             raise ValueError("Choose existing entries")
         if expected_attributes is not None and expected_attributes != s.state['attributes']:
             raise ValueError("Names or switches changed; refresh")
         if expected is not None:
-            for n, entry in entries.items():
-                if expected.get(n) != payload_bytes(entry):
+            for n, group in groups.items():
+                if expected.get(n) != payload_bytes(group):
                     raise ValueError("Context changed; refresh")
-        return entries
+        return groups
 
     # Change which entry contents Knight includes in model input.
     @with_state_lock
     def set_context_active(self, ids, active, expected=None, expected_attributes=None, push=False,
                            field="Whole entry", *, action=None, visibility_rule=None):
-        entries = self._edit_targets(ids, expected, expected_attributes)
+        groups = self._edit_targets(ids, expected, expected_attributes)
         off = off_by_field(self.session.state)
-        delta, label, targets = self._switch_delta(entries, off, active, field, visibility_rule)
+        delta, label, targets = self._switch_delta(groups, off, active, field, visibility_rule)
         count = self._save_switches([(now(), delta)], action or label, push, targets=targets)
         return bool(count) if type(active) is bool else count
 
-    def _switch_delta(self, entries, off, active, field="Whole entry", visibility_rule=None):
+    def _switch_delta(self, groups, off, active, field="Whole entry", visibility_rule=None):
         """Only IDs whose switch changes. Applying the same change twice undoes it."""
         delta = {}
         targets = None
-        selected = set(entries)
+        selected = set(groups)
         if visibility_rule is not None:
-            selected, changes = self._choose_commands_and_outputs(entries, off, visibility_rule)
+            selected, changes = self._choose_commands_and_outputs(groups, off, visibility_rule)
             if not selected:
                 return {}, "", None
             changes.update(active)
@@ -1717,7 +1673,7 @@ class Knight:
                 eligible = selected & hidden
                 if value is not True:
                     for n in selected - hidden:
-                        if any(switchable_fields(entries[n], key)):
+                        if any(switchable_fields(groups[n], key)):
                             eligible.add(n)
             if type(value) is bool:
                 on = eligible if value else set()
@@ -1739,13 +1695,13 @@ class Knight:
         desired = {'entry': True} if enable else {}
         return self.set_context_active(ids, desired, expected, expected_attributes, push, visibility_rule=choice)
 
-    def _choose_commands_and_outputs(self, entries, off, choice):
+    def _choose_commands_and_outputs(self, groups, off, choice):
         pairs = set()
         desired = {'command': set(), 'output': set()}
-        for n, entry in entries.items():
-            if entry['kind'] != MODEL_ENTRY:
+        for n, group in groups.items():
+            if group['kind'] != MODEL_ENTRY:
                 continue
-            sizes = command_and_output_bytes(entry, switchable_only=True)
+            sizes = command_and_output_bytes(group, switchable_only=True)
             if len(sizes) != 2:
                 continue
             if choice == 'Smaller':
@@ -1779,7 +1735,7 @@ class Knight:
         if not changed:
             return 0
         ids = changed if targets is None else targets
-        event = action + ' ' + compact_entry_ids(sorted(ids))
+        event = action + ' ' + compact_group_ids(sorted(ids))
         if any('entry' in delta for _, delta in edits):
             self.record_git('before ' + event, required=True, already_saved=True)
         self._save_context_change(state, event, push)
@@ -1811,7 +1767,7 @@ class Knight:
 
     def status(self):
         s, c = self.session, self.session.config
-        print(f"{s.path.name} | {s.state['id']} | {c['model']} | {c['effort']} | last input to model #{s.state['last_model_input_number']} | tier:{c['service_tier']}\n"
+        print(f"{s.path.name} | {s.state['id']} | {c['model']} | {c['effort']} | numbered inputs:{s.state['calls']} | tier:{c['service_tier']}\n"
               f"{s.state_path}")
 
     @with_state_lock

@@ -45,18 +45,17 @@ def wire_module():
 IMAGE_REMOVED = "[Image removed]"
 
 
-def deletion_details(entry):
-    rows = core.marker_rows(entry)
+def deletion_details(group):
+    rows = core.marker_rows(group)
     if rows is None:
         return ""
     keys = list(dict.fromkeys(key for row in rows for key in row))
-    labels = {"last_model_input_number": "last input # at deletion",
-              "model_input_numbers": "inputs to model", "ids": "entry IDs",
-              "before": "entries before deletion", "bytes": "item bytes"}
+    labels = {"call": "deletion-call", "calls": "activity calls",
+              "before": "start groups", "bytes": "item bytes"}
     lines = [" | ".join(labels.get(key, key) for key in keys)]
     for row in rows:
         lines.append(" | ".join(
-            core.compact_entry_ids(row[key]) if key in {"ids", "model_input_numbers"} and key in row
+            core.compact_group_ids(row[key]) if key in {"ids", "calls"} and key in row
             else str(row.get(key, "?")) for key in keys))
     return "\n".join(lines)
 
@@ -67,56 +66,56 @@ def deletion_marker(anchor, kind, rows):
             "items": [], key: rows}
 
 
-def merge_deletion_markers(entries, separate=()):
+def compact_deletion_groups(groups, separate=()):
     """Hidden and named markers keep their own IDs."""
     result = []
     separate = set(separate)
-    for entry in entries:
-        rows = core.marker_rows(entry)
+    for group in groups:
+        rows = core.marker_rows(group)
         if rows is None:
-            result.append(entry)
+            result.append(group)
             continue
-        kind = "gap" if entry.get("kind") == "gap" else "deletion"
+        kind = "gap" if group.get("kind") == "gap" else "deletion"
         key = "gap_rows" if kind == "gap" else "deletion_rows"
         if (result and result[-1].get("kind") == kind and core.marker_rows(result[-1]) is not None
-                and entry['id'] not in separate and result[-1]['id'] not in separate):
+                and group['id'] not in separate and result[-1]['id'] not in separate):
             anchor = result.pop()
             rows = anchor[key] + rows
         else:
-            anchor = entry
+            anchor = group
         result.append(deletion_marker(anchor, kind, rows))
     return result
 
 
-def delete_in_place(entries, selected, stamp, last_model_input_number, separate=()):
+def delete_in_place(groups, selected, stamp, call, separate=()):
     result = []
     i = 0
-    while i < len(entries):
-        entry = entries[i]
-        if entry["id"] not in selected:
-            result.append(entry)
+    while i < len(groups):
+        group = groups[i]
+        if group["id"] not in selected:
+            result.append(group)
             i += 1
-        elif entry.get("kind") in {"gap", "deletion"}:
+        elif group.get("kind") in {"gap", "deletion"}:
             # Deleting a marker must not create another marker.
             i += 1
         else:
             removed = []
-            while (i < len(entries) and entries[i]["id"] in selected
-                   and entries[i].get("kind") not in {"gap", "deletion"}):
-                removed.append(entries[i])
+            while (i < len(groups) and groups[i]["id"] in selected
+                   and groups[i].get("kind") not in {"gap", "deletion"}):
+                removed.append(groups[i])
                 i += 1
-            row = {"deleted_at": stamp, "last_model_input_number": last_model_input_number,
-                   "ids": [g["id"] for g in removed], "before": len(entries),
+            row = {"deleted_at": stamp, "call": call,
+                   "ids": [g["id"] for g in removed], "before": len(groups),
                    "bytes": sum(len(core.payload_bytes(g["items"])) for g in removed)}
             dates = [(core.parse_timestamp(g.get("time")), g.get("time")) for g in removed]
             if all(date is not None for date, _ in dates):
                 row["activity_start"] = min(dates, key=lambda pair: pair[0])[1]
                 row["activity_end"] = max(dates, key=lambda pair: pair[0])[1]
-            numbers = [g.get('model_input_number') for g in removed if g['kind'] in (core.MODEL_ENTRY, core.NO_RESPONSE)]
-            if all(numbers):
-                row["model_input_numbers"] = numbers
+            calls = [input_number(g) for g in removed if g.get("kind") == core.MODEL_ENTRY]
+            if all(calls):
+                row["calls"] = [int(number) for number in calls]
             result.append(deletion_marker(removed[0], "gap", [row]))
-    return merge_deletion_markers(result, set(separate) - set(selected))
+    return compact_deletion_groups(result, set(separate) - set(selected))
 
 
 class Session(core.Session):
@@ -175,7 +174,7 @@ class Session(core.Session):
                 continue
             if size > WIRE_BATCH_BYTES:
                 if selected:
-                    break  # Leave the rest for the next input to the model.
+                    break  # Leave the rest for the next call.
                 oversized += 1  # Too large even for an empty batch.
                 continue
             selected, items = batch, candidate
@@ -192,15 +191,15 @@ class Session(core.Session):
         # Save the messages and their IDs together.
         # Keep IDs after deletion so the same messages are not imported again.
         previous = self.state
-        self.state = dict(previous, entries=list(previous["entries"]),
+        self.state = dict(previous, groups=list(previous["groups"]),
                           wire_seen_ids=[*previous.get("wire_seen_ids", []),
                                          *(r["id"] for r in selected)])
         try:
-            entry = self.append_entry("peer", items, str(path))
+            group = self.append_entry("peer", items, str(path))
         except BaseException:
             self.state = previous
             raise
-        print(f"[Wire imported {len(selected)} message(s) into entry {entry['id']} "
+        print(f"[Wire imported {len(selected)} message(s) into group {group['id']} "
               f"from {', '.join(sorted({r['sender'] for r in selected}))}; "
               "stored locally, not an acknowledgement]", flush=True)
         return len(selected)
@@ -247,8 +246,8 @@ def load_context_files(owner, human=False, parent=None):
     return loaded
 
 
-def editable_text(entry, path):
-    value = entry
+def editable_text(group, path):
+    value = group
     for key in path:
         if isinstance(value, str):
             value = core.parse_editable_json(value)[0]
@@ -258,12 +257,12 @@ def editable_text(entry, path):
     return value
 
 
-def context_sections(entry):
+def context_sections(group):
     """F6 sections: (title, text, folded, path or None)."""
-    marker = core.deletion_text(entry)
+    marker = core.deletion_text(group)
     if marker is not None:
-        title = "Removed content" if entry.get("kind") == "gap" else "Deletion record"
-        return [(title, marker, False, None), ("Deletion details", deletion_details(entry), True, None)]
+        title = "Removed content" if group.get("kind") == "gap" else "Deletion record"
+        return [(title, marker, False, None), ("Deletion details", deletion_details(group), True, None)]
     sections = []
     def add(title, text, folded, path=None):
         sections.append((title, text, folded, path))
@@ -279,9 +278,9 @@ def context_sections(entry):
                 reasoning += len(core.payload_bytes(item))
             elif typ == "message":
                 role = item.get("role", "message")
-                title = {"user": core.entry_type(entry) if entry["kind"] not in (core.MODEL_ENTRY, core.NO_RESPONSE) else "Knight notice",
-                         "assistant": "Response from model", "developer": "Developer message"}.get(role, role)
-                for text, tail, record in core.message_parts(entry, item):
+                title = {"user": "Human / loaded text" if group.get("kind") != core.MODEL_ENTRY else "Message",
+                         "assistant": "Model text", "developer": "Developer message"}.get(role, role)
+                for text, tail, record in core.message_parts(group, item):
                     path = base + tail
                     if text is None:
                         nontext += 1
@@ -316,32 +315,31 @@ def context_sections(entry):
             add(label + f"Reasoning data: {reasoning/1024:,.1f} KiB stored (opaque)", "", True)
         if nontext:
             add(label + f"{nontext} non-text parts stored", "", True)
-    if entry.get("kind") in (core.MODEL_ENTRY, core.NO_RESPONSE) and core.parse_timestamp(entry.get("received_at")) is not None:
-        info = entry["received_at"]
+    if group.get("kind") == core.MODEL_ENTRY and core.parse_timestamp(group.get("received_at")) is not None:
+        info = group["received_at"]
         for key, label in (("requested_service_tier", "Tier selected"), ("service_tier", "Tier served")):
-            if entry.get(key) is not None:
-                info += f"\n{label}: {entry[key]}"
-        title = "Knight received response from model" if entry["kind"] == core.MODEL_ENTRY else "Knight received an OpenAI error"
-        add(title, info, False)
-    notice = core.manual_edit_notice(entry)
+            if group.get(key) is not None:
+                info += f"\n{label}: {group[key]}"
+        add("Knight received model output", info, False)
+    notice = core.manual_edit_notice(group)
     if notice:
         add("Human edits", notice, False)
-    if entry.get('voice_file'):
-        add('Local recording · ' + entry['voice_file'], '', False, ('voice_file',))
-    collect(entry.get("items", []), ("items",))
-    if isinstance(entry.get("raw_output"), str):
-        add("raw_output · complete copy in log", entry["raw_output"], True, ("raw_output",))
-    partial = entry.get("partial_output")
+    if group.get('voice_file'):
+        add('Local recording · ' + group['voice_file'], '', False, ('voice_file',))
+    collect(group.get("items", []), ("items",))
+    if isinstance(group.get("raw_output"), str):
+        add("raw_output · complete copy in log", group["raw_output"], True, ("raw_output",))
+    partial = group.get("partial_output")
     if partial is not None:
-        label = "Partial response from model · omitted from history sent to model"
+        label = "Partial model output · not sent to model"
         if isinstance(partial, list):
             collect(partial, ("partial_output",), label + " · ")
         elif isinstance(partial, str):
             add(label, partial, True, ("partial_output",))
         else:
             add(f"{label} · {len(core.payload_bytes(partial))/1024:,.1f} KiB stored (opaque)", "", True)
-    if entry.get("error"):
-        add("Recorded error", str(entry['error']), False)
+    if group.get("error"):
+        add("Recorded error", str(group['error']), False)
     return sections
 
 
@@ -351,7 +349,7 @@ def context_reading_preview(sections):
         lines = [s for s in lines if not s.startswith(("[Human message ", "[Reference loaded "))]
         return " ".join(lines)[:150]
     for title, text, folded, _ in sections:
-        if text and not folded and title not in {"Knight received response from model", "Knight received an OpenAI error", "Human edits"}:
+        if text and not folded and title not in {"Knight received model output", "Human edits"}:
             return first(text)
     for title, text, _, _ in sections:
         if title.startswith("Command"):
@@ -365,6 +363,11 @@ def context_reading_preview(sections):
         if text:
             return first(text)
     return "[no readable text]"
+
+
+def input_number(group):
+    call = group.get("call")
+    return str(call) if group.get("kind") == core.MODEL_ENTRY and type(call) is int and call > 0 else ""
 
 
 def make_context_window(owner):
@@ -387,7 +390,7 @@ def make_context_window(owner):
             self.check_origin = None
             self.check_moved = False
 
-        def highlight_entry(self, ident, reveal=False):
+        def highlight_group(self, ident, reveal=False):
             spans = {}
             for position, target in self.targets.items():
                 if target == ident or target in self.window.checked:
@@ -419,7 +422,7 @@ def make_context_window(owner):
                 self.verticalScrollBar().setValue(vertical)
                 self.horizontalScrollBar().setValue(horizontal)
 
-        def entry_at(self, point):
+        def group_at(self, point):
             cursor = self.cursorForPosition(point)
             # The cursor may land on either side of the clicked character.
             for position in (cursor.position(), cursor.position() - 1):
@@ -439,7 +442,7 @@ def make_context_window(owner):
             if (event.button() == Qt.MouseButton.LeftButton
                     and event.modifiers() & Qt.KeyboardModifier.ControlModifier):
                 point = event.position().toPoint()
-                ident = self.entry_at(point)
+                ident = self.group_at(point)
                 if ident is not None:
                     self.check_anchor, self.check_origin = ident, point
                     self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -452,7 +455,7 @@ def make_context_window(owner):
                 point = event.position().toPoint()
                 self.check_moved |= ((point - self.check_origin).manhattanLength()
                                      >= QApplication.startDragDistance()
-                                     or self.entry_at(point) not in (None, self.check_anchor))
+                                     or self.group_at(point) not in (None, self.check_anchor))
                 event.accept()
                 return
             super().mouseMoveEvent(event)
@@ -460,12 +463,12 @@ def make_context_window(owner):
         def mouseReleaseEvent(self, event):
             if event.button() == Qt.MouseButton.LeftButton and self.check_anchor is not None:
                 point = event.position().toPoint()
-                anchor, ident = self.check_anchor, self.entry_at(point)
+                anchor, ident = self.check_anchor, self.group_at(point)
                 moved = self.check_moved or ((point - self.check_origin).manhattanLength()
                                              >= QApplication.startDragDistance())
                 self.cancel_check_drag()
                 # Drag in log order, regardless of how the list is sorted or filtered.
-                order = list(self.window.entries)
+                order = list(self.window.groups)
                 if anchor in order and ident in order:
                     if anchor == ident and not moved:
                         self.window.set_checks([ident], ident not in self.window.checked)
@@ -479,9 +482,9 @@ def make_context_window(owner):
         def mouseDoubleClickEvent(self, event):
             self.cancel_check_drag()
             if event.button() == Qt.MouseButton.LeftButton:
-                ident = self.entry_at(event.position().toPoint())
+                ident = self.group_at(event.position().toPoint())
                 if ident is not None:
-                    self.window.select_shape_entry(ident)
+                    self.window.select_shape_group(ident)
                     event.accept()
                     return
             super().mouseDoubleClickEvent(event)
@@ -511,7 +514,7 @@ def make_context_window(owner):
             row = self.window.rows[n]
             value = row['content_bytes']
             sizes = row['field_bytes']
-            if not sizes and (value <= 0 or core.marker_rows(self.window.entries[n])):
+            if not sizes and (value <= 0 or core.marker_rows(self.window.groups[n])):
                 return super().paint(painter, option, index)
             opt = QStyleOptionViewItem(option)
             self.initStyleOption(opt, index)
@@ -593,7 +596,7 @@ def make_context_window(owner):
             bar = QHBoxLayout()
             self.search = QLineEdit(); self.search.setPlaceholderText("Search text (Ctrl+F) or enter an entry ID and press Enter")
             self.search.setClearButtonEnabled(True); bar.addWidget(self.search, 1)
-            self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Responses from model / errors", "Wire", "Loaded text", "Deletion markers", "Named"])
+            self.kind = QComboBox(); self.kind.addItems(["All entries", "Human", "Model replies / errors", "Wire", "Loaded text", "Deletion markers", "Named"])
             bar.addWidget(self.kind)
             self.order = QComboBox(); self.order.addItems(["Chronological", "Newest first", "Largest first", "Older + larger", "Newer + larger"])
             self.order.setCurrentText("Newest first")
@@ -603,7 +606,7 @@ def make_context_window(owner):
             bar.addWidget(refresh); lower_layout.addLayout(bar)
             self.splitter = QSplitter(Qt.Orientation.Horizontal)
             self.tree = QTreeWidget(); self.tree.setColumnCount(7)
-            self.tree.setHeaderLabels(["Entry ID", "Entry created", "Input to\nmodel #", "Entry type", "Text KiB\nC ← | → O", "Reasoning KiB", "Preview"])
+            self.tree.setHeaderLabels(["✓", "Entry created", "Input #", "Type", "Text KiB\nC ← | → O", "Reasoning KiB", "Preview"])
             self.tree.setRootIsDecorated(False); self.tree.setAlternatingRowColors(True)
             self.tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
             self.tree.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
@@ -616,7 +619,7 @@ def make_context_window(owner):
             self.tree.setFont(font)
             self.item_delegate = ContextItemDelegate(self)
             self.tree.setItemDelegate(self.item_delegate)
-            for i, width in enumerate((80, 120, 80, 204, 108, 82, 202)):
+            for i, width in enumerate((30, 120, 55, 136, 108, 82, 202)):
                 self.tree.setColumnWidth(i, width)
             self.tree.header().setStretchLastSection(True)
             self.tree.headerItem().setToolTip(4, "UTF-8 text if ON, excluding reasoning. Command left, output right. "
@@ -683,7 +686,7 @@ def make_context_window(owner):
             layout.addLayout(bottom)
             layout.addWidget(self.footer)
             self.tree.currentItemChanged.connect(lambda current, previous: self.show_entry(current))
-            self.tree.itemClicked.connect(lambda item, column: self.shape_view.highlight_entry(
+            self.tree.itemClicked.connect(lambda item, column: self.shape_view.highlight_group(
                 item.data(0, Qt.ItemDataRole.UserRole), reveal=True))
             self.tree.itemChanged.connect(self.check_changed)
             self.search.textChanged.connect(self.apply_filter)
@@ -711,7 +714,7 @@ def make_context_window(owner):
                 return
             self.search.clear()
             self.kind.setCurrentIndex(0)
-            self.select_shape_entry(ident)
+            self.select_shape_group(ident)
             self.tree.setFocus()
 
         def focus_search(self):
@@ -772,15 +775,15 @@ def make_context_window(owner):
                 block = block.previous()
             self.shape_view.targets = targets
             self.shape_view.verticalScrollBar().setValue(scroll)
-            self.shape_view.highlight_entry(getattr(self, 'current_id', None), reveal=True)
+            self.shape_view.highlight_group(getattr(self, 'current_id', None), reveal=True)
 
-        def select_shape_entry(self, ident):
+        def select_shape_group(self, ident):
             state = self.owner.session.state
             if state['id'] != self.ident:
                 self.footer.setText('Different log open; reopen the editor.')
                 return
-            current = next((g for g in state['entries'] if g['id'] == ident), None)
-            if not self.edits and (list(self.entries) != [g['id'] for g in state['entries']]
+            current = next((g for g in state['groups'] if g['id'] == ident), None)
+            if not self.edits and (list(self.groups) != [g['id'] for g in state['groups']]
                     or current is None or core.payload_bytes(current) != self.fingerprints.get(ident)
                     or state['attributes'] != self.shape_snapshot['attributes']):
                 self.reload()
@@ -826,9 +829,9 @@ def make_context_window(owner):
             self.draft_label.setText(f'Draft: {digits}\n- = unchanged')
 
         def switch_checked(self, choice):
-            entries = {n: self.entries[n] for n in self.checked}
+            groups = {n: self.groups[n] for n in self.checked}
             off = core.off_by_field(self.shape_snapshot)
-            delta, _, _ = self.owner._switch_delta(entries, off, self.draft, visibility_rule=choice)
+            delta, _, _ = self.owner._switch_delta(groups, off, self.draft, visibility_rule=choice)
             self.clear_draft()
             if not delta:
                 self.update_footer()
@@ -876,7 +879,7 @@ def make_context_window(owner):
         def save_switches(self):
             if not self.edits:
                 return True
-            action = partial(self.owner._save_switches, self.edits, f'F6 switch edits: {len(self.edits)} | entries')
+            action = partial(self.owner._save_switches, self.edits, f'F6 switch edits: {len(self.edits)} | groups')
             return self.change_context(action, saving=True) is not False
 
         def finish_switches(self):
@@ -950,9 +953,9 @@ def make_context_window(owner):
             with self.owner.session.state_lock:
                 self.original = copy.deepcopy(self.owner.session.state)
             self.edits, self.undone = [], []
-            self.entries = {g['id']: g for g in self.original['entries']}
-            self.fingerprints = {n: core.payload_bytes(g) for n, g in self.entries.items()}
-            self.checked.intersection_update(self.entries)
+            self.groups = {g['id']: g for g in self.original['groups']}
+            self.fingerprints = {n: core.payload_bytes(g) for n, g in self.groups.items()}
+            self.checked.intersection_update(self.groups)
             self.rows = {}
             self.parts = {}
             self.terms = {}
@@ -971,7 +974,7 @@ def make_context_window(owner):
                 off = core.off_by_field(snapshot)
                 changed = set().union(*delta.values())
                 for n in changed:
-                    self.rows[n].update(core.count_entry_bytes(self.entries[n], off))
+                    self.rows[n].update(core.count_entry_bytes(self.groups[n], off))
             else:
                 history = core.prepare_history_by_entry(snapshot)
                 self.rows = core.measure_entries(snapshot, history, same_text=previous)
@@ -985,9 +988,9 @@ def make_context_window(owner):
             self.item_delegate.maximum = max((r['content_bytes'] for r in self.rows.values()), default=0)
             if not self.parts:
                 largest_field = 1
-                for n, entry in self.entries.items():
+                for n, group in self.groups.items():
                     sizes = self.rows[n]['field_bytes']
-                    self.parts[n] = context_sections(entry)
+                    self.parts[n] = context_sections(group)
                     text = "\n".join(part[1] for part in self.parts[n])
                     self.terms[n] = (self.rows[n]['label'] + "\n" + text).casefold()
                     largest_field = max(largest_field, max(sizes.values(), default=0))
@@ -1011,7 +1014,7 @@ def make_context_window(owner):
                 anchor = current.data(0, Qt.ItemDataRole.UserRole)
             if scroll is None:
                 scroll = self.tree.verticalScrollBar().value()
-            ids = list(self.entries)
+            ids = list(self.groups)
             order = self.order.currentText()
             if order in ("Newest first", "Newer + larger"):
                 ids.reverse()
@@ -1026,9 +1029,9 @@ def make_context_window(owner):
             self.tree.blockSignals(True)
             self.tree.clear(); self.nodes = {}
             for n in ids:
-                g = self.entries[n]
+                g = self.groups[n]
                 stamp = (g.get('time') or '?')[:16].replace('T', ' ')
-                item = QTreeWidgetItem([str(n), stamp, str(g.get("model_input_number") or ""), "", "", "", ""])
+                item = QTreeWidgetItem(["", stamp, input_number(g), "", "", "", ""])
                 item.setData(0, Qt.ItemDataRole.UserRole, n)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(0, Qt.CheckState.Checked if n in self.checked else Qt.CheckState.Unchecked)
@@ -1052,7 +1055,7 @@ def make_context_window(owner):
                     label_counts[label] = (on + int(row['context_active']), total + 1)
                     ids.add(n)  # Other rows sharing this label display its count too.
             for n in ids:
-                g, r, item = self.entries[n], self.rows[n], self.nodes[n]
+                g, r, item = self.groups[n], self.rows[n], self.nodes[n]
                 kind = core.entry_type(g)
                 preview = context_reading_preview(self.parts[n])
                 for field, badge in (('output_off', 'O:off'), ('command_off', 'C:off')):
@@ -1074,15 +1077,15 @@ def make_context_window(owner):
                     item.setForeground(column, brush)
 
         def matches_kind(self, n):
-            entry = self.entries[n]
+            group = self.groups[n]
             kind = self.kind.currentText()
             if kind == 'All entries':
                 return True
             if kind == 'Named':
                 return bool(self.rows[n]['label'])
-            kinds = {'Human': ('human', 'human-file'), 'Responses from model / errors': (core.MODEL_ENTRY, core.NO_RESPONSE), 'Wire': ('peer',),
+            kinds = {'Human': ('human', 'human-file'), 'Model replies / errors': (core.MODEL_ENTRY,), 'Wire': ('peer',),
                      'Loaded text': ('reference',), 'Deletion markers': ('gap', 'deletion')}
-            return entry['kind'] in kinds[kind]
+            return group['kind'] in kinds[kind]
 
         def apply_filter(self):
             query = self.search.text().casefold().strip()
@@ -1102,7 +1105,7 @@ def make_context_window(owner):
             if item is None:
                 self.current_id = None
                 self.reader_key = None
-                self.shape_view.highlight_entry(None)
+                self.shape_view.highlight_group(None)
                 self.reader.setPlainText("No matching entry.")
                 self.reader.setExtraSelections([])
                 return
@@ -1112,8 +1115,8 @@ def make_context_window(owner):
             anchor, position = previous_cursor.anchor(), previous_cursor.position()
             scroll = self.reader.verticalScrollBar().value(), self.reader.horizontalScrollBar().value()
             self.current_id = n
-            self.shape_view.highlight_entry(n, reveal=True)
-            g, r = self.entries[n], self.rows[n]
+            self.shape_view.highlight_group(n, reveal=True)
+            g, r = self.groups[n], self.rows[n]
             esc = lambda t: html.escape(str(t).encode('utf-8', 'replace').decode('utf-8'))
             query = self.search.text().strip().casefold()
             if n not in self.expanded:
@@ -1123,7 +1126,8 @@ def make_context_window(owner):
                         self.expanded[n].add(path or i)
             expanded = self.expanded[n]
             chunks = ["<style>body{font-family:sans-serif;font-size:11pt;} pre, .body{white-space:pre-wrap;font-family:monospace;} h3{margin-bottom:6px;} a{text-decoration:none;}</style>"]
-            heading = core.entry_heading(g)
+            call = input_number(g)
+            heading = f"Entry {n}" + (f" · Input #{call}" if call else "")
             label = "Text" if r['context_active'] else "Text if ON"
             heading += f" · {label}: {r['content_bytes']:,} B ({r['content_bytes']/1024:,.1f} KiB) · Reasoning: {r['reasoning_bytes']/1024:,.1f} KiB"
             if not r['context_active']:
@@ -1143,7 +1147,7 @@ def make_context_window(owner):
                 edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
                 field = title.partition(' · ')[0]
                 if field in r['field_bytes'] and (not r['context_active'] or r[field.lower() + '_off']):
-                    title = 'OFF for model · ' + title
+                    title = 'Text OFF in input · ' + title
                 if not text and action != 'Edit':
                     chunks.append(f"<p><i>{esc(title)}</i>{edit_link}</p>"); continue
                 opened = not folded or (path or index) in expanded or (query and query in text.casefold())
@@ -1225,7 +1229,7 @@ def make_context_window(owner):
                 dialog.setLabelText("Edit text in the log. Knight will not run the command.")
                 dialog.setOption(QInputDialog.InputDialogOption.UsePlainTextEditForTextInput)
                 dialog.setStyleSheet("QPlainTextEdit { font-family: monospace; }")
-                dialog.setTextValue(editable_text(self.entries[n], path))
+                dialog.setTextValue(editable_text(self.groups[n], path))
                 dialog.setOkButtonText("Save")
                 dialog.resize(min(1000, self.width()), min(700, self.height()))
                 accepted = dialog.exec()
@@ -1277,7 +1281,7 @@ def make_context_window(owner):
             self.set_checks(self.checked, False)
 
         def update_footer(self):
-            self.shape_view.highlight_entry(getattr(self, 'current_id', None))
+            self.shape_view.highlight_group(getattr(self, 'current_id', None))
             self.tree.viewport().update()
             hidden = sum(self.nodes[n].isHidden() for n in self.checked)
             size = sum(self.rows[n]['content_bytes'] for n in self.checked)
@@ -1285,7 +1289,7 @@ def make_context_window(owner):
             if hidden: message += f" · {hidden} outside this filter"
             pending = self.shape_snapshot.get('context_changes', {})
             if pending.get('on') or pending.get('off'):
-                message += f" · entry switches for next input to model: {len(pending.get('on', []))} ON / {len(pending.get('off', []))} OFF"
+                message += f" · entry switches for next input: {len(pending.get('on', []))} ON / {len(pending.get('off', []))} OFF"
             if self.edits: message = f"Unsaved switch edits: {len(self.edits)} · " + message
             elif self.changed: message += " · wrote session.json"
             self.footer.setText(message)
@@ -1303,8 +1307,8 @@ def make_context_window(owner):
             box.setText(f"Delete {len(ids)} checked entries from {self.name}?")
             kinds = {}
             for n in ids:
-                k = core.entry_type(self.entries[n]); kinds[k] = kinds.get(k, 0) + 1
-            audio = sum('voice_file' in self.entries[n] for n in ids)
+                k = self.groups[n]['kind']; kinds[k] = kinds.get(k, 0) + 1
+            audio = sum('voice_file' in self.groups[n] for n in ids)
             warning = f"Delete {audio} local recording(s) permanently. Git has no audio backup.\n" if audio else ""
             box.setInformativeText(", ".join(f"{k}: {v}" for k, v in kinds.items()) +
                 "\nWhole entries are removed, including their commands and results.\n" + warning + self.checkpoint_message())
@@ -1315,7 +1319,7 @@ def make_context_window(owner):
             return box.exec() == QMessageBox.StandardButton.Yes
 
         def delete_checked(self):
-            ids = [n for n in self.entries if n in self.checked]
+            ids = [n for n in self.groups if n in self.checked]
             if ids and self.confirm_delete(ids):
                 self.change_context(partial(self.owner.delete, ids, push=False), deleting=True)
 
@@ -1325,7 +1329,7 @@ def make_context_window(owner):
             self.owner._context_place = {'shape_open': self.shape_toggle.isChecked(),
                                          'shape_height': self.vertical_splitter.sizes()[0] if self.shape_toggle.isChecked() else self.shape_height,
                                          'expanded': {n: set(parts) for n, parts in self.expanded.items()
-                                                      if n in self.entries}}
+                                                      if n in self.groups}}
             super().done(result)
     return ContextWindow()
 
@@ -1358,7 +1362,7 @@ class PulseControl:
         self.info = dict(session_id=session.state['id'], session_path=str(session.state_path.resolve()),
                          name=session.path.name, pid=os.getpid(), model=session.config['model'],
                          effort=session.config['effort'], tier=session.config.get('service_tier', 'default'),
-                         calls=session.state['last_model_input_number'], cwd=session.state['cwd'])
+                         calls=session.state['calls'], cwd=session.state['cwd'])
         self.lock = threading.Lock()
         self.instance = os.urandom(16).hex()
         self.generation = 0
@@ -1425,7 +1429,7 @@ class PulseControl:
         with self.lock:
             op = message.get('op')
             if op == 'status':
-                self.info.update(calls=self.session.state['last_model_input_number'], cwd=self.session.state['cwd'],
+                self.info.update(calls=self.session.state['calls'], cwd=self.session.state['cwd'],
                                  model=self.session.config['model'], effort=self.session.config['effort'],
                                  tier=self.session.config.get('service_tier', 'default'))
                 state = 'running' if self.running else 'ready'
@@ -1542,7 +1546,7 @@ class PulseControl:
             return job
 
     def before_pulse(self, receive=None):
-        """Wait without sending input to the model."""
+        """Wait while held without using a call."""
         announced = False
         try:
             while True:
@@ -1557,7 +1561,7 @@ class PulseControl:
                             print('RESUMED — remaining pulses continue.', flush=True)
                         return True
                 if not announced:
-                    print('HELD — no input sent to model. Send your message, then resume the run.', flush=True)
+                    print('HELD — no API calls. Send your message, then resume the run.', flush=True)
                     announced = True
                 select.select([self.reader], [], [], .1)
                 try:
@@ -1568,15 +1572,15 @@ class PulseControl:
             with self.lock:
                 self.waiting = False
 
-    def progress(self, pulse, input_number):
+    def progress(self, pulse, calls):
         with self.lock:
-            self.info['calls'] = input_number
+            self.info['calls'] = calls
             if self.running:
                 self.running = dict(self.running, pulse=pulse)
 
-    def finish(self, input_number, attempted, outcome):
+    def finish(self, calls, attempted, outcome):
         with self.lock:
-            self.info['calls'] = input_number
+            self.info['calls'] = calls
             self.last = dict(self.running or {}, calls_attempted=attempted, outcome=outcome)
             self.running = None
             self.pausing = False
@@ -1659,10 +1663,10 @@ class Knight(core.Knight):
     def step(self, mode, remaining=1, *, voice=None):
         if mode == "PULSE" and self.endpoint.running:
             done = self.pulse_total - remaining
-            self.endpoint.progress(done, self.session.state['last_model_input_number'])
+            self.endpoint.progress(done, self.session.state['calls'])
             if not self.endpoint.before_pulse(self.save_queued_messages):
                 return False
-            self.endpoint.progress(done + 1, self.session.state['last_model_input_number'])
+            self.endpoint.progress(done + 1, self.session.state['calls'])
         self.save_queued_messages()
         try:
             return super().step(mode, remaining, voice=voice)
@@ -1690,11 +1694,11 @@ class Knight(core.Knight):
                     counted = saved
                     continue
                 if any(core.has_voice(item) for item in reversed(body['input']) if item.get('role') == 'user'):
-                    last = next((g for g in reversed(self.session.state['entries'])
-                                 if isinstance(g.get('input_tokens_counted'), int)), None)
+                    last = next((g for g in reversed(self.session.state['groups'])
+                                 if isinstance(g.get('input_counted'), int)), None)
                     self.token_status = "Audio in history · F3/F4 recount"
                     if last:
-                        self.token_status = f"Last input to model #{last['model_input_number']}: {last['input_tokens_counted']:,} tokens · " + self.token_status
+                        self.token_status = f"Last input #{last['call']}: {last['input_counted']:,} tokens · " + self.token_status
                     counted = saved
                     continue
             self.token_status = "Input tokens: counting…"
@@ -1725,36 +1729,36 @@ class Knight(core.Knight):
                 print(display, flush=True)
 
     @core.with_state_lock
-    def edit_context(self, entry_id, path, text, expected=None, push=False, *, expected_attributes=None):
+    def edit_context(self, group_id, path, text, expected=None, push=False, *, expected_attributes=None):
         """With Git enabled, checkpoint the original before editing text or removing an image."""
         s = self.session
         if isinstance(expected, bytes):
-            expected = {entry_id: expected}
-        entries = self._edit_targets([entry_id], expected, expected_attributes)
-        entry = entries[entry_id]
+            expected = {group_id: expected}
+        groups = self._edit_targets([group_id], expected, expected_attributes)
+        group = groups[group_id]
         path = tuple(path)
-        targets = {p: title for title, _, _, p in context_sections(entry) if p is not None}
+        targets = {p: title for title, _, _, p in context_sections(group) if p is not None}
         if path not in targets or path == ('voice_file',):
             raise ValueError("Choose an editable text section")
         if path[-1] == 'image_url':
             if text is not None:
                 raise ValueError("Use Remove image for this section")
-            replacement = core.replace_text_at_path(entry, path[:-1], {"type": "input_text", "text": IMAGE_REMOVED})
+            replacement = core.replace_text_at_path(group, path[:-1], {"type": "input_text", "text": IMAGE_REMOVED})
             label = "Image removed"
         else:
             if not isinstance(text, str) or "\x00" in text:
                 raise ValueError("Choose editable text")
-            if editable_text(entry, path) == text:
+            if editable_text(group, path) == text:
                 return False
-            replacement = core.replace_text_at_path(entry, path, text)
+            replacement = core.replace_text_at_path(group, path, text)
             label = targets[path].split(" · ")[0]
-        self.record_git(f"before edit entry {entry_id}", required=True)
+        self.record_git(f"before edit group {group_id}", required=True)
         stamp = core.now()
         replacement['human_edits'] = [row for row in replacement.get('human_edits', [])
                                       if row.get('path') != list(path)]
         replacement['human_edits'].append({'path': list(path), 'at': stamp, 'label': label})
-        updated = [replacement if g is entry else g for g in s.state['entries']]
-        self._save_context_change(dict(s.state, entries=updated), f"after edit entry {entry_id}", push)
+        updated = [replacement if g is group else g for g in s.state['groups']]
+        self._save_context_change(dict(s.state, groups=updated), f"after edit group {group_id}", push)
         return True
 
     @core.with_state_lock
@@ -1767,8 +1771,8 @@ class Knight(core.Knight):
         labels = {n: name for n, name in attributes['labels'].items() if int(n) not in selected}
         off = {field: [n for n in ids if n not in selected] for field, ids in attributes['off'].items()}
         separate = set(off['entry']) | set(map(int, labels))
-        remaining = delete_in_place(previous['entries'], set(selected), core.now(), previous['last_model_input_number'], separate)
-        state = dict(previous, entries=remaining, attributes=dict(attributes, off=off, labels=labels))
+        remaining = delete_in_place(previous['groups'], set(selected), core.now(), previous['calls'], separate)
+        state = dict(previous, groups=remaining, attributes=dict(attributes, off=off, labels=labels))
         if 'context_changes' in previous:
             state['context_changes'] = {k: [n for n in ids if n not in selected]
                                         for k, ids in previous['context_changes'].items()}
@@ -1781,7 +1785,7 @@ class Knight(core.Knight):
     def run(self, pulses, job=None, *, voice=None):
         if type(pulses) is not int or pulses <= 0:
             raise ValueError("Use a positive number of pulses")
-        self.starting_input_number = self.session.state['last_model_input_number']
+        self.first_call = self.session.state['calls']
         if job is None:
             with self.endpoint.lock:
                 self.endpoint.running = dict(count=pulses, pulse=0, request_id='local')
@@ -1789,8 +1793,8 @@ class Knight(core.Knight):
         return super().run(pulses, suffix, voice=voice)
 
     def finish_run(self, pulses, suffix, completed):
-        number = self.session.state['last_model_input_number']
-        self.endpoint.finish(number, number - self.starting_input_number, 'finished' if completed else 'paused/error')
+        calls = self.session.state['calls']
+        self.endpoint.finish(calls, calls - self.first_call, 'finished' if completed else 'paused/error')
         super().finish_run(pulses, suffix, completed)
 
     def service(self):
@@ -1842,7 +1846,7 @@ class Knight(core.Knight):
                 nonlocal python_mode
                 python_mode = not python_mode
                 event.app.invalidate()
-            pulse_count = Buffer(document=Document('10'), multiline=False)
+            calls = Buffer(document=Document('10'), multiline=False)
             mic = None
             @bindings.add('f2')
             def record_voice(event):
@@ -1897,24 +1901,24 @@ class Knight(core.Knight):
             @bindings.add('f4')
             def run(event):
                 try:
-                    count = int(pulse_count.text)
+                    count = int(calls.text)
                     if count <= 0:
                         raise ValueError
                 except ValueError:
                     print('Pulses must be a positive integer.', flush=True)
-                    event.app.layout.focus(pulse_count)
+                    event.app.layout.focus(calls)
                     return
                 submit(partial(self.run, pulses=count))
             @bindings.add('tab')
             def switch_field(event):
-                event.app.layout.focus(prompt.default_buffer if event.app.layout.has_focus(pulse_count) else pulse_count)
-            @bindings.add('enter', filter=has_focus(pulse_count))
+                event.app.layout.focus(prompt.default_buffer if event.app.layout.has_focus(calls) else calls)
+            @bindings.add('enter', filter=has_focus(calls))
             def finish_count(event):
                 event.app.layout.focus(prompt.default_buffer)
 
             prompt = PromptSession(key_bindings=bindings)
             prompt.layout.current_window.style = "fg:#e6c478"
-            count_control = BufferControl(pulse_count, input_processors=[BeforeInput('Pulses: ')])
+            count_control = BufferControl(calls, input_processors=[BeforeInput('Pulses: ')])
             def reply_text():
                 heading, newline, text = self.last_reply.partition("\n")
                 return [("fg:#ff7070", heading), ("", newline + text)]

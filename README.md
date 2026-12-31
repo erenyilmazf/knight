@@ -22,10 +22,10 @@ two wrappers. knight.py and agent.py.
 
 Blue and Yellow each run their own controller in grSim. In the game below, Blue leads 6–5 but notices it keeps braking just before contact. It changes one line of its controller while play continues, then tells Yellow what it changed.
 
-Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · entries `1582–1583`, inputs to model `#1129–#1130`.
+Source: git_game_engine / `2d19d13d` · 11 Oct 2026 · groups `1582–1583`, API calls `1129–1130`.
 
 ```text
-Entry 1582 · Response from model to input #1129 · Content: 3.3 KiB · Reasoning: 0.0 KiB · Command switch ON (783 B saved) · Output switch ON (1,275 B saved)
+Group 1582 · API 1129 · Content: 3.3 KiB · Reasoning: 0.0 KiB · Command switch ON (783 B saved) · Output switch ON (1,275 B saved)
 Response received
 2026-10-11T07:44:47.889+11:00
 Tier requested: fast
@@ -81,7 +81,7 @@ EL@f56e3dd
 
 ==================================================================================================================================
 
-Entry 1583 · Response from model to input #1130 · Content: 3.5 KiB · Reasoning: 0.0 KiB · Command switch ON (1,501 B saved) · Output switch ON (895 B saved)
+Group 1583 · API 1130 · Content: 3.5 KiB · Reasoning: 0.0 KiB · Command switch ON (1,501 B saved) · Output switch ON (895 B saved)
 Response received
 2026-10-11T07:45:02.719+11:00
 Tier requested: fast
@@ -311,14 +311,6 @@ Both consoles share `session.json`. Knight records new logs in local Git commits
 ## What Knight sends to OpenAI
 
 Knight sends the selected history in `input` and the current HUD in `instructions`.
-An entry ID identifies one record in `session.json`. An input number identifies
-what Knight prepared to send to the model. Entry 1582 holds the response to
-input #1129 and the Bash result. A later input can include that entry.
-
-Opening a format 3 log upgrades it to format 4: `groups` → `entries`,
-`call` → `model_input_number`, `calls` → `last_model_input_number`.
-Entry IDs and switches stay the same. Older consoles cannot open format 4.
-
 Switch an entry off and the model sees a marker in its place. The entry stays in
 `session.json`, so you can switch it back on later.
 
