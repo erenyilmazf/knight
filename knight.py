@@ -34,8 +34,7 @@ WIRE_BATCH_BYTES = 16384  # Includes the JSON and sender details.
 
 
 def wire_module():
-    root = Path(os.environ.get("LAB_OE", str(Path(__file__).resolve().parent)))
-    path = root / "tools/wire.py"
+    path = core.install_path("LAB_OE", ".") / "tools/wire.py"
     spec = importlib.util.spec_from_file_location("station_wire", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -150,9 +149,10 @@ class Session(core.Session):
         selected = []
         items = []
         invalid = oversized = 0
+        human = os.environ.get("LAB_WIRE_HUMAN", core.LOCAL.get("LAB_WIRE_HUMAN", "human"))
         for row in result["messages"]:
             incoming = row["to"] in handles and row["sender"] not in handles
-            outgoing = row["sender"] in handles and row["to"] == "human"
+            outgoing = row["sender"] in handles and row["to"] == human
             if not (incoming or outgoing) or row["id"] in seen:
                 continue
             try:

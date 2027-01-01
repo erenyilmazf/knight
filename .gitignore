@@ -4,3 +4,4 @@ __pycache__/
 sessions/
 messages.jsonl
 .env
+knight.local.json

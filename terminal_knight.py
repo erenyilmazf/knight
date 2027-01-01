@@ -32,6 +32,8 @@ VERSION = '0.2'
 MODEL_ENTRY = "model_response"
 NO_RESPONSE = "no_response_recorded"
 API_ROOT = "https://api.openai.com/v1"
+LOCAL_FILE = Path(__file__).resolve().with_name("knight.local.json")
+LOCAL = json.loads(LOCAL_FILE.read_text(encoding="utf-8")) if LOCAL_FILE.is_file() else {}
 DEFAULTS = {
     "input_shape": False,
     "input_switch_stats": False,
@@ -41,10 +43,10 @@ DEFAULTS = {
     "auto_push": False,
     "service_tier": "default",
     "model": "gpt-5.6-terra", "effort": "max", "reasoning_context": "current_turn",
-    "max_output_tokens": 128000, "context_window": 1050000,
-    "active_input_bytes": 16777216, "active_input_tokens": 922000,
-    "observation_bytes": 4194304,
-    "bash_timeout": 86400, "api_timeout": 86400,
+    "max_output_tokens": 65_536, "context_window": 1_050_000,
+    "active_input_bytes": 16_777_216, "active_input_tokens": 900_000,
+    "observation_bytes": 64_000,
+    "bash_timeout": 180, "api_timeout": 1800,
     "cache_mode": "explicit",
 }
 
@@ -218,8 +220,6 @@ def validate_settings(config):
                 "active_input_tokens", "observation_bytes"):
         if type(config[key]) is not int or config[key] <= 0:
             raise ValueError(f"Invalid {key}")
-    if not 1 <= config["max_output_tokens"] <= 128000:
-        raise ValueError("max_output_tokens must be between 1 and 128000")
     for key in ("input_shape", "input_switch_stats", "input_markers", "input_switch_notices", "git_enabled", "auto_push"):
         if type(config.get(key, DEFAULTS[key])) is not bool:
             raise ValueError(f"{key} must be a boolean")
@@ -237,7 +237,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class API:
-    def __init__(self, timeout=1800):
+    def __init__(self, timeout=DEFAULTS["api_timeout"]):
         self.timeout = timeout
         self.key = os.environ.get("OPENAI_API_KEY", "")
         self.opener = urllib.request.build_opener(NoRedirect())
@@ -263,8 +263,8 @@ class API:
                     payload_bytes(payload),
                     headers, method="POST")
         try:
-            # print(request.data.decode("utf-8"), file=open(Path.home() / "ter-request.txt", "a", encoding="utf-8"), flush=True)
             if endpoint == "/responses":
+                # if b"data:audio/" not in request.data: print(request.data.decode(), file=open(Path.home() / "ter-request.txt", "a", encoding="utf-8"), flush=True)
                 self.sent_at = now()
             return self.opener.open(request, timeout=self.timeout)
         except urllib.error.HTTPError as error:
@@ -1349,7 +1349,7 @@ class Knight:
                     local_ok = True
             verb = "committed" if expected != previous or force else "already recorded"
             print(terminal_style("94") + f"GIT  {head[:12]} | {verb} | {detail}" + terminal_style("0"), flush=True)
-            if push and event != "manual" and not s.config.get("auto_push", True):
+            if push and event != "manual" and not s.config["auto_push"]:
                 print(terminal_style("94") + "SYNC push skipped; auto_push off; local commit retained" + terminal_style("0"), flush=True)
                 return True
             if push:
@@ -1845,12 +1845,18 @@ class Knight:
                  local=dict(globals(), agent=self, session=self.session))
 
 
+def install_path(key, default):
+    if key in os.environ:
+        return Path(os.environ[key]).expanduser()
+    return LOCAL_FILE.parent / Path(LOCAL.get(key, default)).expanduser()
+
+
 def main(session_class=Session, agent_class=Knight):
     parser = argparse.ArgumentParser(description="Saved conversations and Bash commands on Linux.")
     parser.add_argument("--session", default=None, help="Saved name; omit for a new random name")
     parser.add_argument("--list", action="store_true", help="List log names")
     args = parser.parse_args()
-    root = Path(os.environ.get("KNIGHT_HOME", str(Path.home() / ".local/share/knight"))).expanduser() / "sessions"
+    root = install_path("KNIGHT_HOME", "~/.local/share/knight") / "sessions"
     if args.list:
         for path in sorted(root.glob("*/session.json")):
             print(path.parent.name)

@@ -54,7 +54,9 @@ git -C "$KNIGHT_HOME" config user.name "Knight"
 git -C "$KNIGHT_HOME" config user.email "knight@localhost"
 ```
 
-No remote needed. New logs default to local commits with `auto_push` off. For a custom location, export `KNIGHT_HOME` in each shell.
+No remote needed. New logs default to local commits with `auto_push` off. Existing logs keep their own settings.
+
+Optional: `knight.local.json` beside the scripts can set `KNIGHT_HOME` for logs, `LAB_OE` for the folder containing `tools/wire.py`, and `LAB_WIRE_HUMAN` for the human recipient. File paths are relative to the scripts unless absolute. Environment variables take precedence.
 
 ## Run Knight
 
