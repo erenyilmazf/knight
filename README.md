@@ -298,8 +298,11 @@ agent.run(pulses=5)    # Run five pulses. The model can return text or a Bash co
 ```
 
 For an existing recording, use `agent.reply(voice="clip.wav")` or `agent.run(pulses=3, voice="clip.wav")`.
-Knight sends audio to OpenAI for counting and generation until the next enabled user message. It asks Astra to start its reply with `[Transcript]`.
-Knight stores the recording under `~/.local/state/knight/voice/`, outside the log. F6 → Remove audio or `agent.remove_voice(entry_id)` deletes that copy, not the reply or your original file. Git cannot recover the audio.
+F2 records locally. Enter finishes, Esc discards. If recording fails, F3/F4 are blocked. Press F2 to try again or Esc to resume the previous history (which may still include audio).
+
+F3/F4 send the clip to OpenAI for counting and for the model, not automatically on failure. If counting fails, press F3 again to retry without recording twice. A timeout after sending may mean OpenAI already processed the input. The next enabled user message ends the audio turn.
+
+F6 → Detach audio or `agent.remove_voice(entry_id)` removes the link from this log, not the transcript. Deleting the entry also leaves the file in `~/.local/state/knight/voice/`: copies of a log can share it. Deleting that file manually affects every copy. Git does not back up the audio.
 
 `agent.show_context()` lists entries. `agent.body()["input"]` shows the selected history.
 Ctrl-D exits Knight.

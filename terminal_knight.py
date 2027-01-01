@@ -149,6 +149,15 @@ def has_voice(item):
     return isinstance(parts, list) and any(p.get('type') == 'input_audio' for p in parts)
 
 
+def needs_transcript(history):
+    for item in reversed(history):
+        if item.get('role') == 'assistant' or item.get('type') == 'function_call':
+            return False
+        if has_voice(item):
+            return True
+    return False
+
+
 def audio_part(suffix, data):
     encoded = base64.b64encode(data).decode('ascii')
     return {"type": "input_audio", "audio_url": f"data:{VOICE_TYPES[suffix]};base64,{encoded}"}
@@ -537,6 +546,7 @@ def prepare_history_by_entry(state, *, audio=False):
     viewed_images = set(state.get('viewed_images', []))
     reasoning_context = settings.get('reasoning_context', 'current_turn')
     before_latest_user_message = False
+    include_voice = audio and settings['model'] == VOICE_MODEL
     history = []
     for entry in reversed(entries):
         # A human message can arrive before Knight sends a new image for the first time.
@@ -553,12 +563,14 @@ def prepare_history_by_entry(state, *, audio=False):
         for i in range(len(items) - 1, -1, -1):
             item = items[i]
             if item.get("role") == "user":
-                if (audio and not before_latest_user_message and entry.get("voice_file")
-                        and settings['model'] == VOICE_MODEL):
-                    path = voice_path(entry['voice_file'])
-                    if path.is_symlink() or not path.is_file():
-                        raise ValueError(f"Recording missing for entry {entry['id']}. Remove audio or switch it OFF.")
-                    item["content"].append(audio_part(*read_voice(path)))
+                # Knight also uses the user role for errors. They don't replace the speaker.
+                if include_voice and entry['kind'] not in ('notice', NO_RESPONSE, MODEL_ENTRY):
+                    include_voice = False
+                    if entry.get('voice_file'):
+                        path = voice_path(entry['voice_file'])
+                        if path.is_symlink() or not path.is_file():
+                            raise ValueError(f"Recording missing for entry {entry['id']}. Detach audio or switch it OFF.")
+                        item["content"].append(audio_part(*read_voice(path)))
                 before_latest_user_message = True
                 parts = item.get("content")
                 if isinstance(parts, list) and parts and isinstance(parts[0].get("text"), str):
@@ -1172,7 +1184,7 @@ class Knight:
         c = self.session.config
         history = self.session.history_for_model()
         instructions = self.status_text_for_model(mode, remaining)
-        if history and history[-1].get('role') == 'user' and has_voice(history[-1]):
+        if needs_transcript(history):
             instructions += "\n" + VOICE_PROMPT
         return {
             "model": c["model"], "input": history, "tools": [BASH_TOOL],
@@ -1399,13 +1411,13 @@ class Knight:
         if not entry.get('voice_file'):
             raise ValueError('No recording in this entry')
         replacement = entry.copy()
-        path = voice_path(replacement.pop('voice_file'))
+        filename = replacement.pop('voice_file')
         state = self.session.state
         entries = [replacement if g is entry else g for g in state['entries']]
         self.session.save(dict(state, entries=entries))
-        path.unlink(missing_ok=True)
-        if self.record_git(f'remove audio {entry_id}', already_saved=True) is False:
-            raise ValueError('Audio removed; Git recording is still due')
+        print(f"Detached audio in this log only. File kept: {VOICE_DIR / filename}")
+        if self.record_git(f'detach audio {entry_id}', already_saved=True) is False:
+            raise ValueError('Audio detached; Git recording is still due')
         return True
 
     def prepare_input_and_entry_ids(self, mode, remaining, voice=None):
@@ -1503,7 +1515,7 @@ class Knight:
                 session.state["pending"] = {"stage": "response", "entry_id": entry["id"]}
                 session.save()
             text = "\n".join(visible_text(item) for item in output if item.get("type") == "message")
-            if voice is not None and not text.lstrip().startswith('[Transcript]'):
+            if needs_transcript(body['input']) and not text.lstrip().startswith('[Transcript]'):
                 print("No [Transcript] heading in model text. Original audio kept locally.", flush=True)
             if text:
                 heading = entry_heading(entry)

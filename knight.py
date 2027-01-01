@@ -1138,7 +1138,7 @@ def make_context_window(owner):
             chunks.append(f"<p>{esc(heading)}</p>")
             for index, (title, text, folded, path) in enumerate(self.parts[n]):
                 editable = path is not None
-                actions = {'image_url': 'Remove image', 'voice_file': 'Remove audio'}
+                actions = {'image_url': 'Remove image', 'voice_file': 'Detach audio'}
                 action = actions.get(path[-1], 'Edit') if editable else None
                 edit_link = f' <a href="edit:{index}">{action}</a>' if editable else ''
                 field = title.partition(' · ')[0]
@@ -1206,8 +1206,8 @@ def make_context_window(owner):
             if path is None:
                 return False
             if path == ('voice_file',):
-                answer = QMessageBox.question(self, "Remove audio", f"Delete the local recording for entry {n}? "
-                    "Git doesn't back up the audio. The model's text stays.",
+                answer = QMessageBox.question(self, "Detach audio", f"Detach audio from entry {n} in this log? "
+                    "The file stays on disk. Other copies and the model's text stay intact.",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Cancel)
                 if answer == QMessageBox.StandardButton.Yes:
                     return self.change_context(partial(self.owner.remove_voice, n))
@@ -1305,7 +1305,7 @@ def make_context_window(owner):
             for n in ids:
                 k = core.entry_type(self.entries[n]); kinds[k] = kinds.get(k, 0) + 1
             audio = sum('voice_file' in self.entries[n] for n in ids)
-            warning = f"Delete {audio} local recording(s) permanently. Git has no audio backup.\n" if audio else ""
+            warning = f"Detach {audio} recording(s) from this log. Files stay on disk.\n" if audio else ""
             box.setInformativeText(", ".join(f"{k}: {v}" for k, v in kinds.items()) +
                 "\nWhole entries are removed, including their commands and results.\n" + warning + self.checkpoint_message())
             box.setDetailedText("\n".join(f"Entry {n}: {context_reading_preview(self.parts[n])}" for n in ids))
@@ -1628,7 +1628,7 @@ class Microphone:
                 if keep:
                     raise ValueError('Recorder did not stop cleanly')
             if keep:
-                if not self.path.is_file():
+                if self.process.returncode not in (0, -signal.SIGINT) or not self.path.is_file():
                     raise ValueError(errors.decode(errors="replace").strip() or "No recording from pw-record")
                 with wave.open(str(self.path), 'rb') as wav:
                     if not wav.getnframes():
@@ -1651,6 +1651,14 @@ class Knight(core.Knight):
         super().__init__(session)
         self.endpoint = PulseControl(session)
         self.voice_draft = None
+        self.saving_voice = False
+
+    def _append_voice(self, voice, *, preview=False):
+        result = super()._append_voice(voice, preview=preview)
+        if not preview and voice is self.voice_draft:
+            self.voice_draft = None
+            self.saving_voice = False
+        return result
 
     def prepare_input_and_entry_ids(self, mode, remaining, voice=None):
         self.session.receive_wire()
@@ -1772,10 +1780,7 @@ class Knight(core.Knight):
         if 'context_changes' in previous:
             state['context_changes'] = {k: [n for n in ids if n not in selected]
                                         for k, ids in previous['context_changes'].items()}
-        audio = [core.voice_path(g['voice_file']) for g in selected.values() if 'voice_file' in g]
         self._save_context_change(state, 'after ' + event, push)
-        for path in audio:
-            path.unlink(missing_ok=True)
         print('Deleted selection:', ', '.join(map(str, sorted(selected))))
 
     def run(self, pulses, job=None, *, voice=None):
@@ -1844,11 +1849,13 @@ class Knight(core.Knight):
                 event.app.invalidate()
             pulse_count = Buffer(document=Document('10'), multiline=False)
             mic = None
+            recording_failed = False
             @bindings.add('f2')
             def record_voice(event):
-                nonlocal mic
+                nonlocal mic, recording_failed
                 if mic or self.voice_draft:
                     return
+                recording_failed = True
                 if self.session.config['model'] != core.VOICE_MODEL:
                     print(f'F2 needs {core.VOICE_MODEL}. No recording started.', flush=True)
                     return
@@ -1859,28 +1866,42 @@ class Knight(core.Knight):
 
             @bindings.add('enter', filter=Condition(lambda: mic is not None), eager=True)
             def finish_recording(event):
-                nonlocal mic
+                nonlocal mic, recording_failed
                 try:
                     self.voice_draft = mic.stop(keep=True)
+                    recording_failed = False
                 except (OSError, ValueError, subprocess.SubprocessError) as error:
                     print('Voice:', error, flush=True)
                 finally:
                     mic = None
 
-            @bindings.add('escape', filter=Condition(lambda: bool(mic or self.voice_draft)), eager=True)
+            @bindings.add('escape', filter=Condition(lambda: bool(mic or self.voice_draft or recording_failed)), eager=True)
             def discard_recording(event):
-                nonlocal mic
+                nonlocal mic, recording_failed
+                if self.saving_voice:
+                    return
+                recording_failed = False
                 if mic:
                     mic.stop()
                     mic = None
                 self.voice_draft = None
                 print('Voice discarded.', flush=True)
 
+            def send_voice(action, voice):
+                try:
+                    action(voice=voice)
+                finally:
+                    if self.voice_draft is voice:  # Not written yet. Keep it for another try.
+                        self.saving_voice = False
+
             def submit(action):
-                if mic:
+                if mic or recording_failed or self.saving_voice:
                     return
-                actions.put(partial(action, voice=self.voice_draft))
-                self.voice_draft = None
+                if self.voice_draft:
+                    self.saving_voice = True
+                    actions.put(partial(send_voice, action, self.voice_draft))
+                else:
+                    actions.put(action)
 
             @bindings.add('f3')
             def reply(event):
@@ -1971,6 +1992,10 @@ class Knight(core.Knight):
                 if mic:
                     status = 'Mic ON' if mic.process.poll() is None else 'Mic stopped'
                     return f'{status} | Enter: finish | Esc: discard | 2 min max'
+                if self.saving_voice:
+                    return 'Waiting to save recording…'
+                if recording_failed:
+                    return 'Recording failed | F3/F4 blocked | F2: retry | Esc: resume history (may include previous audio)'
                 if self.voice_draft:
                     return 'Voice ready locally | F3: send for reply | F4: send and run | Esc: discard'
                 state = 'working' if working.is_set() else 'ready'
@@ -2014,7 +2039,7 @@ class Knight(core.Knight):
                         except EOFError:
                             break
                         except KeyboardInterrupt:
-                            if mic or self.voice_draft:
+                            if mic or self.voice_draft or recording_failed:
                                 discard_recording(None)
                             elif working.is_set():
                                 os.kill(os.getpid(), signal.SIGINT)
