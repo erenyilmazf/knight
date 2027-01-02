@@ -28,7 +28,7 @@ make the environment the task instead.
 
 a gamer's hud.
 
-`agent.py` · example HUD with a sample ID and directory
+`agent.py` · example HUD with a sample ID and directory · [Compare Knight’s HUD](../README.md#knight-hud)
 
 ```text
 ================ STATUS ================

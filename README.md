@@ -2,7 +2,7 @@
 
 one long-lived history, compacted by hand.
 
-[Install](#install-once) · [Run](#run-knight) · [Python](#terminal-knight) · [RoboCup](docs/robocup.md)
+[Install](#install-once) · [Run](#run-knight) · [Python](#terminal-knight) · [HUD](#knight-hud) · [RoboCup](docs/robocup.md)
 
 Knight runs in a Linux terminal. You choose which parts of the log the model sees next. Switching something off leaves the original in `session.json`, in the same place. No summary replaces it.
 
@@ -98,7 +98,31 @@ agent.set_context_active([8], {"entry": True, "command": False, "output": True})
 
 ## What Knight sends to OpenAI
 
-`agent.body()["input"]` shows the selected history for a text reply. `agent.body()["instructions"]` shows the current HUD. By default, an OFF entry leaves a marker. The full console also sends selected text to OpenAI for background token counting.
+`agent.body()["input"]` shows the selected history for a text reply. By default, an OFF entry leaves a marker. The full console also sends selected text to OpenAI for background token counting.
+
+### Knight HUD
+
+Knight sends the current status in `instructions`, separate from the history. In F8, `print(agent.body()["instructions"])` shows the instructions for F3 (text reply).
+
+F4, first of five pulses (example ID, host and paths):
+
+```text
+================ STATUS ================
+agent_id:a1b2c3d4 | wrapper:knight.py
+mode:pulse
+allowed_model_output:Bash command or text
+A_OBSERVE := {a | a is a read-only Bash command}
+A_ACT := {a | a is a state-changing Bash command}
+task:execute a ∈ A_OBSERVE ∪ A_ACT
+pulse_in_run:1/5
+pulses_left_after_this:4
+model:gpt-5.6-terra
+effort:max
+host:demo | os:Linux | arch:x86_64
+cwd:/home/demo/knight
+log_directory:/home/demo/.local/share/knight/sessions/first
+========================================
+```
 
 ### Voice
 
