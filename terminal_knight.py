@@ -41,6 +41,7 @@ DEFAULTS = {
     "input_switch_notices": True,
     "git_enabled": True,
     "auto_push": False,
+    "count_every_pulse": True,
     "service_tier": "default",
     "model": "gpt-5.6-terra", "effort": "max", "reasoning_context": "current_turn",
     "max_output_tokens": 65_536, "context_window": 1_050_000,
@@ -220,7 +221,7 @@ def validate_settings(config):
                 "active_input_tokens", "observation_bytes"):
         if type(config[key]) is not int or config[key] <= 0:
             raise ValueError(f"Invalid {key}")
-    for key in ("input_shape", "input_switch_stats", "input_markers", "input_switch_notices", "git_enabled", "auto_push"):
+    for key in ("input_shape", "input_switch_stats", "input_markers", "input_switch_notices", "git_enabled", "auto_push", "count_every_pulse"):
         if type(config.get(key, DEFAULTS[key])) is not bool:
             raise ValueError(f"{key} must be a boolean")
     if not isinstance(config["model"], str) or not config["model"].strip():
@@ -1199,11 +1200,21 @@ class Knight:
                if c["cache_mode"] != "default" else {}),
         }
 
-    def check_input_limits(self, body):
+    def last_token_count(self):
+        for entry in reversed(self.session.state["entries"]):
+            usage = entry.get("usage") or {}
+            total = usage.get("input_tokens", entry.get("input_tokens_counted"))
+            if type(total) is int:
+                return f"Last count: {total:,} tokens for input #{entry['model_input_number']}"
+        return "No token count yet"
+
+    def check_input_limits(self, body, *, count=True):
         config = self.session.config
         size = len(payload_bytes(dict(body, stream=True)))
         if size > config["active_input_bytes"]:
             raise ValueError(f"Input is {size:,} bytes; active_input_bytes limit is {config['active_input_bytes']:,} bytes (not tokens). Use context switches or agent.settings(...).")
+        if not count:
+            return None
         total = self.api.count_input_tokens(body)
         self.token_status = f"Input tokens: {total:,}"
         if total > config["active_input_tokens"] or total + config["max_output_tokens"] > config["context_window"]:
@@ -1449,8 +1460,9 @@ class Knight:
                 response_position = len(session.state["entries"])
                 reserved_entry = session.reserve_entry(NO_RESPONSE, [], mode)
             try:
-                counted = self.check_input_limits(body)
-                if counted is None or self.pause:
+                count = mode == "TEXT" or remaining == self.pulse_total or settings["count_every_pulse"]
+                counted = self.check_input_limits(body, count=count)
+                if self.pause:
                     return False
                 with session.state_lock:
                     session.state["entries"].insert(response_position, reserved_entry)
@@ -1523,6 +1535,8 @@ class Knight:
                 separator = f"─ {heading} ".ljust(shutil.get_terminal_size().columns, "─")
                 print(terminal_style("90") + f"\n{separator}\n" + terminal_style("97") + text + terminal_style("0"), flush=True)
             usage = response.get("usage") or {}
+            if mode == "PULSE" and not settings["count_every_pulse"]:
+                self.token_status = self.last_token_count()
             details = usage.get("input_tokens_details") or {}
             speeds = []
             for key in ("input_tokens", "output_tokens"):
@@ -1823,6 +1837,7 @@ class Knight:
             else:
                 completed = True
         finally:
+            self.pulse_total = 1
             self.finish_run(pulses, suffix, completed)
         return completed
 

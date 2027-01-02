@@ -100,6 +100,8 @@ agent.set_context_active([8], {"entry": True, "command": False, "output": True})
 
 `agent.body()["input"]` shows the selected history for a text reply. By default, an OFF entry leaves a marker. The full console also sends selected text to OpenAI for background token counting.
 
+`agent.settings("count_every_pulse", False)` checks token limits before F3 and the first pulse of each run only. Later pulses still check bytes, but show the token count after OpenAI replies. Use `True` (default) to check before every pulse.
+
 ### Knight HUD
 
 Knight sends the current status in `instructions`, separate from the history. In F8, `print(agent.body()["instructions"])` shows the instructions for F3 (text reply).

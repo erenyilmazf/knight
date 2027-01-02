@@ -1698,11 +1698,7 @@ class Knight(core.Knight):
                     counted = saved
                     continue
                 if any(core.has_voice(item) for item in reversed(body['input']) if item.get('role') == 'user'):
-                    last = next((g for g in reversed(self.session.state['entries'])
-                                 if isinstance(g.get('input_tokens_counted'), int)), None)
-                    self.token_status = "Audio in history · F3/F4 recount"
-                    if last:
-                        self.token_status = f"Last input to model #{last['model_input_number']}: {last['input_tokens_counted']:,} tokens · " + self.token_status
+                    self.token_status = self.last_token_count() + " · Audio in history · F3/F4 recount"
                     counted = saved
                     continue
             self.token_status = "Input tokens: counting…"
