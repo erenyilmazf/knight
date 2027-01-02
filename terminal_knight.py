@@ -1618,9 +1618,6 @@ class Knight:
             print(json.dumps(rows, ensure_ascii=False, indent=2))
             return
         print("ECO = Entry, Command, Output: 1 ON, 0 OFF, - absent. Sizes in bytes.")
-        columns = "{:<8} {:3} {:20} {:16} {:>16} {:>8} {:>7} {:>7} {:>9} {:>9} {:>8} {:12} {}"
-        print("  " + columns.format("Entry ID", "ECO", "Entry type", "Entry created", "Input to model #", "text", "cmd", "out",
-                                    "reasoning", "record", "raw", "flags", "preview"))
         off = off_by_field(self.session.state)
         for entry, row in zip(self.session.state["entries"], rows):
             kind = entry_type(entry)
@@ -1629,11 +1626,12 @@ class Knight:
             eco = entry_eco(entry, off)
             timestamp = (row["time"] or "?")[:16].replace("T", " ")
             label = f"[{row['label']}] " if row["label"] else ""
-            line = columns.format(row["id"], eco, kind, timestamp, row["model_input_number"] or "-",
-                                  row["content_bytes"], fields.get("Command", "-"), fields.get("Output", "-"),
-                                  row["reasoning_bytes"], row["record_bytes"], row["raw_output_bytes"],
-                                  ",".join(flags) or "-", label + row["preview"])
-            print("[[" + line + "]]")
+            number = row["model_input_number"]
+            input_label = f" | Input to model #{number}" if number else ""
+            print(f"[[Entry ID:{row['id']:<4} | ECO:{eco} | Type:{kind:20} | Created:{timestamp}{input_label}\n"
+                  f"  text:{row['content_bytes']} | cmd:{fields.get('Command', '-')} | out:{fields.get('Output', '-')}"
+                  f" | reasoning:{row['reasoning_bytes']} | record:{row['record_bytes']} | raw:{row['raw_output_bytes']}"
+                  f" | flags:{','.join(flags) or '-'}\n{label}{row['preview']}]]")
         print("text=UTF-8 if entry ON, excluding OFF fields; cmd/out=field sizes in the log. "
               "reasoning=outgoing reasoning JSON; record=entry JSON in the log; raw=archived output. Bytes, not tokens.")
 
